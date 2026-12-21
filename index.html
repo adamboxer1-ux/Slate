@@ -25,6 +25,7 @@
   #stage { position:fixed; inset:0; touch-action:none; overflow:hidden; }
   #stage canvas { position:absolute; inset:0; width:100%; height:100%; }
   #live { touch-action:none; cursor:crosshair; }
+  #liveTip { pointer-events:none; }
   #live.panning { cursor:grab; }
   #live.selecting { cursor:default; }
   #live.texting { cursor:text; }
@@ -69,7 +70,19 @@
   button { font:inherit; color:inherit; }
   #topbar button, .btn { border:1px solid transparent; background:none; border-radius:7px; padding:6px 10px; cursor:pointer; }
   #topbar button:hover, .btn:hover { background:var(--hover); }
-  #fileStatus { color:var(--muted); padding:0 8px; max-width:320px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #fileStatus { color:var(--muted); padding:0 8px; max-width:320px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; display:flex; align-items:center; gap:6px; }
+  .saveMark { flex:none; width:16px; height:16px; display:inline-flex; align-items:center; justify-content:center; border-radius:50%; }
+  .saveMark.ok { background:#2e9d5b; color:#fff; }
+  .saveMark.ok::after { content:''; width:4px; height:7px; border:solid #fff; border-width:0 2px 2px 0; transform:translateY(-1px) rotate(45deg); }
+  .saveMark.local { background:#e0a12a; }
+  .saveMark.local::after { content:'!'; color:#fff; font:700 11px/1 system-ui, sans-serif; }
+  .saveMark.busy, .spin { border:2px solid currentColor; border-right-color:transparent; animation:slSpin .7s linear infinite; opacity:.7; }
+  .saveMark.busy { width:12px; height:12px; margin:0 2px; }
+  @keyframes slSpin { to { transform:rotate(360deg); } }
+  #btnSave { display:inline-flex; align-items:center; gap:7px; }
+  #btnSave .spin { display:none; width:11px; height:11px; border-radius:50%; }
+  #btnSave.busy .spin { display:inline-block; }
+  #btnSave.busy { pointer-events:none; opacity:.85; }
   #btnReconnect { background:#fff4d6 !important; border-color:#f0c24b !important; }
   #zoomLabel { min-width:58px; text-align:center; font-variant-numeric:tabular-nums; }
   .vsep { width:1px; height:22px; background:var(--border); margin:0 2px; }
@@ -231,6 +244,7 @@
   <canvas id="bg"></canvas>
   <div id="objLayer" class="world"></div>
   <canvas id="ink"></canvas>
+  <canvas id="liveTip"></canvas>
   <canvas id="live"></canvas>
 </div>
 <div id="editLayer" class="world"></div>
@@ -242,7 +256,7 @@
     <button id="sbCollapse" title="Hide the sidebar ( [ )"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 17l-5-5 5-5M18 17l-5-5 5-5"/></svg></button>
     <button id="nbBtn" title="Notebook menu">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h12a3 3 0 0 1 3 3v13H7a3 3 0 0 1-3-3z"/><path d="M8 4v16"/></svg>
-      <span id="nbName">Notebook</span> ▾
+      <span id="nbName">Notebook</span><i id="nbMark" class="saveMark"></i> ▾
     </button>
   </div>
   <div class="sb-label">Sections <button id="addSection" title="New section">+</button></div>
@@ -254,11 +268,11 @@
 <div id="toolbar" class="panel"></div>
 
 <div id="topbar" class="panel">
-  <span id="fileStatus"></span>
+  <span id="fileStatus"><i id="statusMark" class="saveMark"></i><span id="statusText"></span></span>
   <button id="btnReconnect" hidden title="Allow Slate to keep saving to this file">Reconnect file</button>
   <div class="vsep"></div>
   <button id="btnInstall" hidden title="Install Slate as an app, so .slate files open with a double-click">Install app</button>
-  <button id="btnSave" title="Ctrl+S">Save</button>
+  <button id="btnSave" title="Ctrl+S"><i class="spin"></i><span>Save</span></button>
   <div class="vsep"></div>
   <button id="zoomLabel" title="Fit everything (F)">100%</button>
   <button id="btnSettings" title="Page settings">
@@ -429,7 +443,7 @@ const PAGE_DEFAULTS = {
   linesOn:true, linesWhere:'boxes', paper:'lined', lineSpacing:30, lineColor:'auto', marginOn:false, marginColor:'#e05a5a',
   wmOn:false, wmAsset:null, wmCorner:'top-right', wmSize:12, wmOpacity:100,
 };
-const APP_DEFAULTS = { fingerDraws:false, inkTrail:true, sidebar:true, theme:'light', glass:true, brandAccent:'#6d4bd1', brandDesk:'#eeeaf7' };
+const APP_DEFAULTS = { fingerDraws:false, inkTrail:true, sidebar:true, theme:'light', glass:false, brandAccent:'#6d4bd1', brandDesk:'#eeeaf7' };
 
 /* ----- themes: colours for the desk, cards, paper and the interface ----- */
 function hexToRgb(h) { h = h.replace('#', ''); if (h.length === 3) h = h.split('').map(c => c + c).join(''); const n = parseInt(h, 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
@@ -462,7 +476,7 @@ function inkCol(c) {
    State
    ===================================================================== */
 const $ = s => document.querySelector(s);
-const bg = $('#bg'), ink = $('#ink'), live = $('#live'), objLayer = $('#objLayer'), editLayer = $('#editLayer'), uiLayer = $('#uiLayer');
+const bg = $('#bg'), ink = $('#ink'), live = $('#live'), tip = $('#liveTip'), objLayer = $('#objLayer'), editLayer = $('#editLayer'), uiLayer = $('#uiLayer');
 const bgCtx = bg.getContext('2d', { alpha:false });
 const inkCtx = ink.getContext('2d');
 const liveCtx = live.getContext('2d', { desynchronized:true }) || live.getContext('2d');
@@ -501,6 +515,26 @@ function makeNotebook(name) {
   return { app:'slate', version:4, name: name || 'My notebook', pens: DEFAULT_PENS.map(p => ({ ...p })), assets:{},
            sections:[ makeSection('Section 1', SECTION_COLORS[0]) ], cur:null };
 }
+// Ink is saved compactly: each reading as the change from the one before, in tenths of a unit (pressure in
+// hundredths), written in base 36 with zeros left blank. This is exact for the values Slate keeps, and
+// makes files several times smaller than plain lists of numbers.
+function packPts(a) {
+  const out = new Array(a.length); let px = 0, py = 0, pp = 0;
+  for (let i = 0; i < a.length; i += 3) {
+    const x = Math.round(a[i] * 10), y = Math.round(a[i+1] * 10), q = Math.round(a[i+2] * 100);
+    out[i] = x - px ? (x - px).toString(36) : ''; out[i+1] = y - py ? (y - py).toString(36) : ''; out[i+2] = q - pp ? (q - pp).toString(36) : '';
+    px = x; py = y; pp = q;
+  }
+  return out.join(',');
+}
+function unpackPts(str) {
+  const f = str.split(','), out = new Array(f.length); let px = 0, py = 0, pp = 0;
+  for (let i = 0; i + 2 < f.length; i += 3) {
+    px += f[i] ? parseInt(f[i], 36) : 0; py += f[i+1] ? parseInt(f[i+1], 36) : 0; pp += f[i+2] ? parseInt(f[i+2], 36) : 0;
+    out[i] = px / 10; out[i+1] = py / 10; out[i+2] = pp / 100;
+  }
+  return out.length % 3 ? out.slice(0, out.length - out.length % 3) : out;
+}
 // Accepts V3 notebooks and the single-canvas files from V1/V2.
 function normaliseNotebook(d) {
   if (!d || d.app !== 'slate') throw new Error('Not a Slate notebook');
@@ -522,6 +556,7 @@ function normaliseNotebook(d) {
         if (st.frameColor === '#3a3a3a') st.frameColor = 'auto';
         if (st.lineColor === '#a8d5f2') st.lineColor = 'auto';
       }
+      for (const k of (p.strokes || [])) if (typeof k.pz === 'string' && !k.pts) { k.pts = unpackPts(k.pz); delete k.pz; }
       const np = { id: p.id || uid(), title: p.title || 'Untitled page', settings: st,
         seq: p.seq || 0, view: p.view || null,
         strokes: (p.strokes || []).filter(k => Array.isArray(k.pts) && k.pts.length >= 3),
@@ -580,14 +615,63 @@ function outlineRange(xs, ys, rs, a, b) {
   for (let j = m - 1; j >= 1; j--) out.push(rx[j], ry[j]);
   return out;
 }
-function strokeOutline(pts, size, usePr) {
-  const n = pts.length / 3, S = makeSmoother(size, usePr);
-  for (let i = 0; i < n; i++) smoothPush(S, pts[i*3], pts[i*3+1], pts[i*3+2]);
-  if (n > 1) {
-    const lx = pts[n*3-3], ly = pts[n*3-2], m = S.xs.length;
-    if (Math.hypot(lx - S.xs[m-1], ly - S.ys[m-1]) >= 0.2) { S.xs.push(lx); S.ys.push(ly); S.rs.push(S.rs[m-1]); }
+// Shape the pen readings a..b into a smooth line. Each reading is steadied using the readings on both
+// sides of it (so the ink never trails behind the pen), then a curve is drawn through them so letters
+// don't get angular joins. Pressure is smoothed more widely so the line thickness doesn't wobble.
+// sig: how far (in notebook units) to steady over: about 1.6 screen pixels at the zoom the stroke was written at.
+function smoothCurve(pts, a, b, size, usePr, sig) {
+  const n = pts.length / 3, xs = [], ys = [], rs = [];
+  sig = sig || Math.max(1, size * 0.8);
+  const lo = Math.max(0, a - 1), hi = Math.min(n - 1, b + 2);
+  // distance along the stroke up to each reading (only the stretch we need, plus a margin either side)
+  const sigMax = sig * 3, reach = sigMax * 2.5, sigP = sig * 3, reachP = Math.max(reach, sigP * 2.5);
+  let L = lo; for (let d = 0; L > 0 && d < reachP; L--) d += Math.hypot(pts[L*3] - pts[L*3-3], pts[L*3+1] - pts[L*3-2]);
+  let H = hi; for (let d = 0; H < n - 1 && d < reachP; H++) d += Math.hypot(pts[H*3+3] - pts[H*3], pts[H*3+4] - pts[H*3+1]);
+  const arc = {}; arc[L] = 0; for (let i = L + 1; i <= H; i++) arc[i] = arc[i-1] + Math.hypot(pts[i*3] - pts[i*3-3], pts[i*3+1] - pts[i*3-2]);
+  const sx = {}, sy = {}, sr = {};
+  const gap = i => (i > L ? arc[i] - arc[i-1] : 0) + (i < H ? arc[i+1] - arc[i] : 0);
+  for (let i = lo; i <= hi; i++) {
+    let X = 0, Y = 0, W = 0, P = 0, Wp = 0;
+    // steady over at least ~1.3 readings either side, and at least 'sig' of distance (whichever is more)
+    const sg = Math.min(sigMax, Math.max(sig, 0.65 * gap(i))), sg2 = 2 * sg * sg, rch = sg * 2.5;
+    for (let j = i; j >= L && arc[i] - arc[j] <= reachP; j--) {
+      const d = arc[i] - arc[j], wp = Math.exp(-d * d / (2 * sigP * sigP)); P += pts[j*3+2] * wp; Wp += wp;
+      if (d <= rch) { const w = Math.exp(-d * d / sg2); X += pts[j*3] * w; Y += pts[j*3+1] * w; W += w; }
+    }
+    for (let j = i + 1; j <= H && arc[j] - arc[i] <= reachP; j++) {
+      const d = arc[j] - arc[i], wp = Math.exp(-d * d / (2 * sigP * sigP)); P += pts[j*3+2] * wp; Wp += wp;
+      if (d <= rch) { const w = Math.exp(-d * d / sg2); X += pts[j*3] * w; Y += pts[j*3+1] * w; W += w; }
+    }
+    if (i === 0 || i === n - 1) { sx[i] = pts[i*3]; sy[i] = pts[i*3+1]; }           // ends stay exactly where the pen was
+    else { sx[i] = X / W; sy[i] = Y / W; }
+    sr[i] = Math.max(0.35, size * 0.5 * (usePr ? prCurve(P / Wp) : 1));
   }
-  return outlineRange(S.xs, S.ys, S.rs, 0, S.xs.length - 1);
+  const push = (x, y, r) => { const m = xs.length; if (m && Math.hypot(x - xs[m-1], y - ys[m-1]) < 0.15) { rs[m-1] = Math.max(rs[m-1], r); return; } xs.push(x); ys.push(y); rs.push(r); };
+  if (a === b) { push(sx[a], sy[a], sr[a]); return { xs, ys, rs }; }
+  const step = Math.max(1.2, size * 0.3);
+  for (let i = a; i < b; i++) {
+    const i0 = Math.max(lo, i - 1), i3 = Math.min(hi, i + 2);
+    const P0 = [sx[i0], sy[i0]], P1 = [sx[i], sy[i]], P2 = [sx[i+1], sy[i+1]], P3 = [sx[i3], sy[i3]];
+    const d = Math.hypot(P2[0] - P1[0], P2[1] - P1[1]), k = Math.min(10, Math.max(1, Math.ceil(d / step)));
+    push(P1[0], P1[1], sr[i]);
+    if (k > 1) {
+      // centripetal Catmull-Rom: follows the readings without loops or overshoot
+      const t0 = 0, t1 = t0 + Math.pow(Math.hypot(P1[0]-P0[0], P1[1]-P0[1]), 0.5) + 1e-4,
+            t2 = t1 + Math.pow(d, 0.5) + 1e-4, t3 = t2 + Math.pow(Math.hypot(P3[0]-P2[0], P3[1]-P2[1]), 0.5) + 1e-4;
+      for (let s = 1; s < k; s++) {
+        const t = t1 + (t2 - t1) * s / k, L = (A, B, ta, tb) => [ (A[0]*(tb - t) + B[0]*(t - ta)) / (tb - ta), (A[1]*(tb - t) + B[1]*(t - ta)) / (tb - ta) ];
+        const A1 = L(P0, P1, t0, t1), A2 = L(P1, P2, t1, t2), A3 = L(P2, P3, t2, t3);
+        const B1 = L(A1, A2, t0, t2), B2 = L(A2, A3, t1, t3), C = L(B1, B2, t1, t2);
+        push(C[0], C[1], sr[i] + (sr[i+1] - sr[i]) * s / k);
+      }
+    }
+  }
+  push(sx[b], sy[b], sr[b]);
+  return { xs, ys, rs };
+}
+function strokeOutline(pts, size, usePr, sig) {
+  const n = pts.length / 3, g = smoothCurve(pts, 0, n - 1, size, usePr, sig);
+  return outlineRange(g.xs, g.ys, g.rs, 0, g.xs.length - 1);
 }
 function polyToPath(poly) {
   const p = new Path2D(), n = poly.length / 2;
@@ -609,7 +693,7 @@ function geom(s) {
       if (p[i] < x0) x0 = p[i]; if (p[i] > x1) x1 = p[i];
       if (p[i+1] < y0) y0 = p[i+1]; if (p[i+1] > y1) y1 = p[i+1];
     }
-    g = { path: polyToPath(strokeOutline(p, s.size, s.pr)), bbox: { x0:x0-pad, y0:y0-pad, x1:x1+pad, y1:y1+pad } };
+    g = { path: polyToPath(strokeOutline(p, s.size, s.pr, s.sg)), bbox: { x0:x0-pad, y0:y0-pad, x1:x1+pad, y1:y1+pad } };
     geomCache.set(s, g);
   }
   return g;
@@ -954,22 +1038,49 @@ function drawLive() {
   const c = liveCtx;
   c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, live.width, live.height);
   cursorDrawn = null;
-  if (!cur) live.style.opacity = 1;
-  if (cur && cur.S.xs.length) {
-    setWorldTransform(c); c.fillStyle = inkCol(cur.color);
-    c.fill(polyToPath(outlineRange(cur.S.xs, cur.S.ys, cur.S.rs, 0, cur.S.xs.length - 1)));
-    cur.drawn = cur.S.xs.length - 1;
-  }
+  if (!cur) live.style.opacity = tip.style.opacity = 1;
+  tipCtx.setTransform(1, 0, 0, 1, 0, 0); tipCtx.clearRect(0, 0, tip.width, tip.height); tipBox = null;
+  if (cur && cur.pts.length) { cur.settled = 0; cur.drawn = -1; drawLiveTail(true); }
   drawEraserCursor();
 }
-function drawLiveTail() {
+// The newest few readings can still shift slightly as the next ones arrive (they're steadied using readings
+// on both sides), so they're drawn on their own layer and redrawn each frame. Once settled, they move onto
+// the live layer for good. What you see while writing is exactly the finished line.
+const tipCtx = tip.getContext('2d', { desynchronized:true }) || tip.getContext('2d');
+let tipBox = null;
+function settledIndex(c) {
+  const p = c.pts, n = p.length / 3, need = c.sg * 7.6;
+  let d = 0, j = n - 1;
+  while (j > 0 && d < need) { d += Math.hypot(p[j*3] - p[j*3-3], p[j*3+1] - p[j*3-2]); j--; }
+  return d >= need ? j : -1;
+}
+function drawLiveTail(force) {
   liveDirty = false;
   if (!cur) return;
-  const t0 = performance.now(), S = cur.S, last = S.xs.length - 1;
-  if (last < 0 || (cur.drawn >= last && cur.drawn > 0)) return;
-  const from = Math.max(0, Math.min(cur.drawn, last) - 2);
-  setWorldTransform(liveCtx); liveCtx.fillStyle = inkCol(cur.color);
-  liveCtx.fill(polyToPath(outlineRange(S.xs, S.ys, S.rs, from, last)));
+  const t0 = performance.now(), last = cur.pts.length / 3 - 1;
+  if (last < 0 || (!force && cur.drawn === last)) return;
+  const col = inkCol(cur.color);
+  // 1. readings that can no longer change: draw them for good on the live layer
+  const settleTo = settledIndex(cur) - 1;
+  if (settleTo > (cur.settled || 0)) {
+    const g = smoothCurve(cur.pts, Math.max(0, (cur.settled || 0) - 2), settleTo, cur.size, cur.pr, cur.sg);
+    setWorldTransform(liveCtx); liveCtx.fillStyle = col;
+    liveCtx.fill(polyToPath(outlineRange(g.xs, g.ys, g.rs, 0, g.xs.length - 1)));
+    cur.settled = settleTo;
+  }
+  // 2. the still-settling tip: wipe last frame's and draw it afresh
+  const d = DPR();
+  if (tipBox) { tipCtx.setTransform(1, 0, 0, 1, 0, 0); tipCtx.clearRect(tipBox.x, tipBox.y, tipBox.w, tipBox.h); tipBox = null; }
+  const a = Math.max(0, (cur.settled || 0) - 1);
+  const g = smoothCurve(cur.pts, a, last, cur.size, cur.pr, cur.sg);
+  if (g.xs.length) {
+    setWorldTransform(tipCtx); tipCtx.fillStyle = col;
+    tipCtx.fill(polyToPath(outlineRange(g.xs, g.ys, g.rs, 0, g.xs.length - 1)));
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, r = 0;
+    for (let i = 0; i < g.xs.length; i++) { x0 = Math.min(x0, g.xs[i]); x1 = Math.max(x1, g.xs[i]); y0 = Math.min(y0, g.ys[i]); y1 = Math.max(y1, g.ys[i]); r = Math.max(r, g.rs[i]); }
+    const A = toScreen(x0 - r, y0 - r), B = toScreen(x1 + r, y1 + r);
+    tipBox = { x: Math.floor(A.x * d) - 3, y: Math.floor(A.y * d) - 3, w: Math.ceil((B.x - A.x) * d) + 6, h: Math.ceil((B.y - A.y) * d) + 6 };
+  }
   cur.drawn = last;
   hud.drawMs = performance.now() - t0;
 }
@@ -1001,7 +1112,7 @@ function scheduleLive() {
 }
 function resize() {
   const d = DPR();
-  for (const c of [bg, ink, live]) { c.width = Math.round(innerWidth * d); c.height = Math.round(innerHeight * d); }
+  for (const c of [bg, ink, live, tip]) { c.width = Math.round(innerWidth * d); c.height = Math.round(innerHeight * d); }
   requestRender();
 }
 
@@ -1729,9 +1840,9 @@ function beginAction(e, mode, t = tool) {
   else if (mode === 'erase') { active.erased = []; active.lw = null; eraseAt(e.clientX, e.clientY); }
   else if (mode === 'draw') {
     const pen = nb.pens.find(p => p.id === t.penId) || currentPen(), pr = pen.kind === 'pen' && pen.pressure;
-    cur = { kind: pen.kind, color: pen.color, size: pen.size, pr, pts: [], S: makeSmoother(pen.size, pr), drawn: 0, n: ++strokeCounter,
+    cur = { kind: pen.kind, color: pen.color, size: pen.size, pr, pts: [], drawn: 0, n: ++strokeCounter, sg: Math.round(1.8 / cam.z * 100) / 100,
             lock: rulerLockFor(e.clientX, e.clientY, pen.size * 0.5 * (pr ? prCurve(0.5) : 1) * cam.z) };
-    live.style.opacity = pen.kind === 'highlighter' ? hlA() : 1;
+    live.style.opacity = tip.style.opacity = pen.kind === 'highlighter' ? hlA() : 1;
     eraserCursor = null;
     addPoint(e); drawLive();
   }
@@ -2104,7 +2215,6 @@ function addPoint(ev) {
   const w = toWorld(sx, sy), p = pressureOf(ev), pts = cur.pts, n = pts.length;
   if (n && Math.hypot(w.x - pts[n-3], w.y - pts[n-2]) < 0.75 / cam.z) { pts[n-1] = Math.max(pts[n-1], p); return; }
   pts.push(w.x, w.y, p);
-  smoothPush(cur.S, w.x, w.y, p);
 }
 function eraseAt(sx, sy) {
   const r = ERASER_PX / cam.z, w = toWorld(sx, sy), samples = [];
@@ -2140,7 +2250,7 @@ function commitStroke() {
   const c = cur; cur = null;
   if (!c || !c.pts.length) { drawLive(); return; }
   const pts = c.pts.map((v, i) => i % 3 === 2 ? Math.round(v * 100) / 100 : Math.round(v * 10) / 10);
-  const s = { id: uid(), seq: ++pg.seq, kind: c.kind, color: c.color, size: c.size, pr: c.pr, pts };
+  const s = { id: uid(), seq: ++pg.seq, kind: c.kind, color: c.color, size: c.size, pr: c.pr, sg: c.sg, pts };
   pg.strokes.push(s);
   pushUndo({ type:'add', strokes:[s] });
   invalidateBounds();
@@ -2149,7 +2259,7 @@ function commitStroke() {
   else { setWorldTransform(inkCtx); drawStroke(inkCtx, s); if (rowsChanged) requestRender(true, false); }
   if (liveDirty) drawLiveTail();
   const n = c.n;
-  requestAnimationFrame(() => requestAnimationFrame(() => { if (strokeCounter === n && !cur) { live.style.opacity = 1; drawLive(); } }));
+  requestAnimationFrame(() => requestAnimationFrame(() => { if (strokeCounter === n && !cur) { live.style.opacity = tip.style.opacity = 1; drawLive(); } }));
   markDirty();
 }
 // While typing: a real handle (its own element, so the typing area can't swallow the tap) resizes the box.
@@ -2732,6 +2842,7 @@ function renderSidebar() {
   document.title = pg.title + ' · ' + nb.name + ' · Slate';
 }
 function openPage(sid, pid) {
+  if (pg) pageCache.delete(pg);              // its saved view (scroll and zoom) changes as you leave
   endEdit(); setSel(null);
   if (pg) pg.view = { ...cam };
   sec = nb.sections.find(s => s.id === sid) || nb.sections[0];
@@ -3001,14 +3112,88 @@ const idb = {
   set(k, v) { return this.req('readwrite', s => s.put(v, k)); },
   del(k) { return this.req('readwrite', s => s.delete(k)); },
 };
+// The browser backup is kept in pieces too, and only the pieces that changed are rewritten,
+// all in one go so the backup is never half old and half new.
+let lastBackup = null;
+function backupText(text) { lastBackup = null; return idb.set('doc', text); }
+function backupParts(parts) {
+  return new Promise((res, rej) => {
+    if (!idb.db) return res();
+    const tx = idb.db.transaction('kv', 'readwrite'), st = tx.objectStore('kv'), old = lastBackup;
+    for (let i = 0; i < parts.length; i++) if (!old || old[i] !== parts[i]) st.put(parts[i], 'docp:' + i);
+    if (old) for (let i = parts.length; i < old.length; i++) st.delete('docp:' + i);
+    st.put({ parts: parts.length }, 'doc');
+    tx.oncomplete = () => { lastBackup = parts; res(); }; tx.onerror = tx.onabort = () => { lastBackup = null; rej(tx.error); };
+  });
+}
+async function readBackup() {
+  const d = await idb.get('doc');
+  if (!d || typeof d === 'string') return d;
+  if (d.parts) { const out = []; for (let i = 0; i < d.parts; i++) out.push(await idb.get('docp:' + i)); return out.join(''); }
+  return null;
+}
 
-function serialize() {
+// Saving keeps each page's saved text and only redoes pages that have changed, so saving a big notebook
+// costs about the same as saving one page. The work is done in small steps between frames, so writing
+// never freezes while it happens.
+const pageCache = new WeakMap(), assetCache = new Map();
+let editGen = 0;
+const noH = (k, v) => k === '_h' ? undefined : v;
+function pageFP(p) { return p.title + '|' + p.seq + '|' + p.strokes.length + '|' + p.texts.length + '|' + p.images.length + '|' + (p.cards || []).length; }
+function pageJSON(p) {
+  const strokes = p.strokes.map(k => { const { pts, _h, ...r } = k; r.pz = packPts(pts); return r; });
+  return JSON.stringify({ ...p, strokes }, noH);
+}
+function* serializeSteps(full) {
+  const theNb = nb;
   localSavedAt = Date.now();
   if (pg) pg.view = { ...cam };
-  const used = new Set();
-  for (const s of nb.sections) for (const p of s.pages) { for (const i of p.images) used.add(i.asset); for (const k of (p.cards || [])) { if (k.qImg) used.add(k.qImg); if (k.aImg) used.add(k.aImg); } if (p.settings.wmAsset) used.add(p.settings.wmAsset); }
-  const assets = {}; for (const id of used) if (nb.assets[id]) assets[id] = nb.assets[id];
-  return JSON.stringify({ ...nb, savedAt: localSavedAt, assets }, (k, v) => k === '_h' ? undefined : v);
+  const used = new Set(), secs = [];
+  for (const s of theNb.sections) {
+    const pages = [];
+    for (const p of s.pages) {
+      for (const i of p.images) used.add(i.asset);
+      for (const k of (p.cards || [])) { if (k.qImg) used.add(k.qImg); if (k.aImg) used.add(k.aImg); }
+      if (p.settings.wmAsset) used.add(p.settings.wmAsset);
+      const fp = pageFP(p);
+      let c = pageCache.get(p);
+      if (full || p === pg || !c || c.fp !== fp) { c = { fp, json: pageJSON(p) }; pageCache.set(p, c); yield c.json.length; }
+      pages.push(c.json);
+    }
+    secs.push([JSON.stringify({ ...s, pages: undefined }, noH).slice(0, -1) + ',"pages":[', pages]);
+  }
+  const assets = [];
+  for (const id of used) {
+    const v = theNb.assets[id]; if (!v) continue;
+    let c = assetCache.get(id);
+    if (!c || c.v !== v) { c = { v, json: JSON.stringify(id) + ':' + JSON.stringify(v) }; assetCache.set(id, c); yield c.json.length; }
+    assets.push(c.json);
+  }
+  const head = JSON.stringify({ ...theNb, version: 5, sections: undefined, assets: undefined, savedAt: localSavedAt }, noH);
+  // handed back as pieces: gluing a big notebook into one long string would itself cause a pause
+  const parts = [head.slice(0, -1) + ',"sections":['];
+  secs.forEach(([open, pages], i) => {
+    parts.push((i ? ',' : '') + open);
+    pages.forEach((x, j) => { if (j) parts.push(','); parts.push(x); });
+    parts.push(']}');
+  });
+  parts.push('],"assets":{');
+  assets.forEach((x, i) => { if (i) parts.push(','); parts.push(x); });
+  parts.push('}}');
+  return parts;
+}
+function serialize(full) {
+  const it = serializeSteps(full); let r;
+  while (!(r = it.next()).done) {}
+  return r.value.join('');
+}
+const yieldNow = () => new Promise(res => { const ch = new MessageChannel(); ch.port1.onmessage = () => res(); ch.port2.postMessage(0); });
+async function serializeAsync(full, now) {
+  const theNb = nb, it = serializeSteps(full); let r, t = performance.now();
+  while (!(r = it.next()).done) {
+    if (!now && !document.hidden && performance.now() - t > 6) { await yieldNow(); await new Promise(requestAnimationFrame); t = performance.now(); }
+  }
+  return nb === theNb ? r.value : null;
 }
 function loadJSON(text) {
   const d = typeof text === 'string' ? JSON.parse(text) : text;
@@ -3024,6 +3209,7 @@ function loadJSON(text) {
 }
 
 function markDirty() {
+  editGen++; if (pg) pageCache.delete(pg);
   if (!dirty) dirtySince = performance.now();
   dirty = true; updateStatus(); clearTimeout(saveTimer); saveTimer = setTimeout(idleSave, 2000);
 }
@@ -3032,27 +3218,54 @@ function idleSave() {
   if ((active || editing || now - lastPen < 1500) && now - dirtySince < 30000) { saveTimer = setTimeout(idleSave, 1000); return; }
   autosave();
 }
-async function autosave() {
+let saving = null, saveAgain = false;
+async function autosave(full, now) {
   clearTimeout(saveTimer);
-  const json = serialize();
-  try { await idb.set('doc', json); } catch (e) { console.warn('browser backup failed', e); }
-  if (fileHandle && filePerm) await writeFile(json); else { dirty = false; updateStatus(); }
+  if (saving) { saveAgain = true; return saving; }
+  saving = (async () => {
+    const gen = editGen, handle = fileHandle;
+    updateStatus();
+    const json = await serializeAsync(full, now);
+    if (json == null) return;                                   // a different notebook was opened meanwhile
+    try { await backupParts(json); } catch (e) { console.warn('browser backup failed', e); }
+    if (handle && filePerm && handle === fileHandle) await writeFile(json, now);
+    if (editGen === gen) dirty = false; else saveTimer = setTimeout(idleSave, 1000);
+  })();
+  try { await saving; } finally {
+    saving = null; updateStatus();
+    if (saveAgain) { saveAgain = false; autosave(); }
+  }
 }
-async function writeFile(json) {
-  if (writing) { writeAgain = true; return; }
-  writing = true;
-  try { const w = await fileHandle.createWritable(); await w.write(json); await w.close(); dirty = false; }
-  catch (e) { console.warn(e); filePerm = false; toast('Could not save to ' + fileHandle.name + ': click Reconnect file'); }
-  writing = false; updateStatus();
-  if (writeAgain) { writeAgain = false; writeFile(serialize()); }
+// The file is written a piece at a time (a page or picture each), with breaks between, so even a big
+// notebook never holds up the pen.
+async function writeFile(parts, now) {
+  try {
+    const w = await fileHandle.createWritable();
+    if (typeof parts === 'string') await w.write(parts);
+    else {
+      let buf = [], size = 0;
+      for (const x of parts) {
+        buf.push(x); size += x.length;
+        if (size > 2e6) { await w.write(buf.join('')); buf = []; size = 0; if (!now && !document.hidden) await new Promise(requestAnimationFrame); }
+      }
+      if (buf.length) await w.write(buf.join(''));
+    }
+    await w.close(); return true;
+  }
+  catch (e) { console.warn(e); filePerm = false; toast('Could not save to ' + fileHandle.name + ': click Reconnect file'); return false; }
 }
 function updateStatus() {
   const st = $('#fileStatus'), rc = $('#btnReconnect');
   rc.hidden = !(fileHandle && !filePerm);
-  if (fileHandle && filePerm) st.textContent = fileHandle.name + ' · ' + (dirty ? 'saving…' : 'saved');
-  else if (fileHandle) st.textContent = fileHandle.name + ' · not connected';
-  else st.textContent = hasFS ? 'Not saved to a file yet' : (dirty ? 'Unsaved' : 'Kept in this browser');
-  st.title = fileHandle ? 'Saving to ' + fileHandle.name : 'Your work is backed up in this browser. Use Save to keep it in a file.';
+  let text, mark, tip;
+  if (fileHandle && filePerm) {
+    const busy = !!saving || dirty;
+    text = fileHandle.name + ' · ' + (busy ? 'saving…' : 'saved'); mark = busy ? 'busy' : 'ok';
+    tip = busy ? 'Saving to ' + fileHandle.name : 'Everything is saved to ' + fileHandle.name;
+  } else if (fileHandle) { text = fileHandle.name + ' · not connected'; mark = 'local'; tip = 'Click Reconnect file so Slate can keep saving to ' + fileHandle.name; }
+  else { text = hasFS ? 'Not saved to a file yet' : (dirty ? 'Unsaved' : 'Kept in this browser'); mark = 'local'; tip = 'Only kept in this browser. Press Save to keep it in a file.'; }
+  $('#statusText').textContent = text; st.title = tip;
+  for (const el of [$('#statusMark'), $('#nbMark')]) { el.className = 'saveMark ' + mark; el.title = tip; }
 }
 async function rememberRecent(h) {
   try {
@@ -3064,9 +3277,19 @@ async function rememberRecent(h) {
   } catch (e) {}
 }
 async function useHandle(h) { fileHandle = h; filePerm = true; try { await idb.set('handle', h); } catch (e) {} rememberRecent(h); updateStatus(); }
+async function withWheel(fn) {
+  const b = $('#btnSave'); if (b.classList.contains('busy')) return;
+  b.classList.add('busy'); b.lastChild.textContent = 'Saving…';
+  const t0 = performance.now();
+  try { await new Promise(requestAnimationFrame); await fn(); }
+  finally {
+    const wait = 450 - (performance.now() - t0); if (wait > 0) await new Promise(r => setTimeout(r, wait));
+    b.classList.remove('busy'); b.lastChild.textContent = 'Save';
+  }
+}
 async function save() {
   if (!hasFS) return download();
-  if (fileHandle && filePerm) return autosave();
+  if (fileHandle && filePerm) return withWheel(async () => { if (saving) await saving; await autosave(true); toast('Saved'); });
   if (fileHandle) return reconnect();
   return saveAs();
 }
@@ -3074,7 +3297,7 @@ async function saveAs() {
   if (!hasFS) return download();
   try {
     const h = await window.showSaveFilePicker({ suggestedName: nb.name.replace(/[\\/:*?"<>|]/g, '') + '.slate', types: FILE_TYPES });
-    await useHandle(h); await autosave(); toast('Saving to ' + h.name);
+    await useHandle(h); await withWheel(() => autosave(true)); toast('Saving to ' + h.name + ' (Slate now saves as you go)');
   } catch (e) { if (e.name !== 'AbortError') toast('Save failed: ' + e.message); }
 }
 function download() {
@@ -3104,7 +3327,7 @@ async function loadFromHandle(h) {
   let ok = true;
   try { ok = (await h.requestPermission({ mode:'readwrite' })) === 'granted'; } catch (e) {}
   await useHandle(h); filePerm = ok; dirty = false; updateStatus();
-  idb.set('doc', text).catch(() => {});
+  backupText(text).catch(() => {});
   toast('Opened ' + nb.name);
 }
 async function openRecent(h) {
@@ -3117,25 +3340,39 @@ async function openRecent(h) {
 }
 $('#fileInput').addEventListener('change', async e => {
   const f = e.target.files[0]; if (!f) return;
-  try { const t = await f.text(); loadJSON(t); idb.set('doc', t).catch(() => {}); toast('Opened ' + f.name); }
+  try { const t = await f.text(); loadJSON(t); backupText(t).catch(() => {}); toast('Opened ' + f.name); }
   catch (err) { toast('Could not open: ' + err.message); }
   e.target.value = '';
 });
+// New notebook: choose where its file lives straight away (the file name becomes the notebook's name),
+// so it saves as you go from the very first stroke.
 async function newNotebookFlow() {
+  const asked = !hasFS || !(fileHandle && filePerm);
   if (!(await leaveNotebook())) return;
-  const name = prompt('Name for the new notebook', 'New notebook'); if (!name || !name.trim()) return;
+  let h = null, name = null;
+  if (hasFS) {
+    try {
+      h = await window.showSaveFilePicker({ suggestedName: 'New notebook.slate', types: FILE_TYPES });
+      name = h.name.replace(/\.slate$/i, '');
+    } catch (e) {
+      if (e.name === 'AbortError') return;                     // cancelled: no new notebook
+      h = null;                                                // the browser wouldn't show the picker: fall back below
+    }
+  }
+  if (!h) { name = prompt('Name for the new notebook', 'New notebook'); if (!name || !name.trim()) return; }
   const keepPens = nb.pens.map(p => ({ ...p })), keepSettings = { ...pg.settings };
   fileHandle = null; filePerm = false; idb.del('handle').catch(() => {});
   loadJSON(makeNotebook(name.trim()));
   nb.pens = keepPens; nb.sections[0].pages[0].settings = keepSettings;
-  renderToolbar(); requestRender(); markDirty();
-  if (hasFS) { toast('Choose where to keep the new notebook'); saveAs(); }
+  renderToolbar(); requestRender();
+  if (h) { await useHandle(h); markDirty(); await autosave(true); toast('Saving to ' + h.name + ' as you go'); }
+  else { markDirty(); if (hasFS) toast('Press Save to choose where to keep this notebook'); }
 }
 async function syncWithFile() {
   try {
     const f = await fileHandle.getFile();
     if (f.size && f.lastModified > localSavedAt + 2000) {
-      loadJSON(await f.text()); idb.set('doc', serialize()).catch(() => {});
+      loadJSON(await f.text()); backupText(serialize()).catch(() => {});
       dirty = false; toast('Loaded the latest version of ' + fileHandle.name);
     } else if (dirty || f.lastModified < localSavedAt - 2000) await autosave();
   } catch (e) { console.warn(e); filePerm = false; toast('Could not read ' + fileHandle.name); }
@@ -3149,7 +3386,7 @@ async function reconnect() {
 $('#btnSave').onclick = save;
 $('#btnReconnect').onclick = reconnect;
 document.addEventListener('visibilitychange', () => { if (document.hidden && dirty) autosave(); });
-window.addEventListener('beforeunload', e => { if (dirty) { autosave(); e.preventDefault(); e.returnValue = ''; } });
+window.addEventListener('beforeunload', e => { if (dirty) { autosave(false, true); e.preventDefault(); e.returnValue = ''; } });
 
 /* =====================================================================
    Diagnostics (press D)
@@ -3207,7 +3444,7 @@ async function openLaunchedFile(h) {
     loadJSON(text);
     let perm = 'prompt'; try { perm = await h.queryPermission({ mode:'readwrite' }); } catch (e) {}
     fileHandle = h; filePerm = perm === 'granted'; dirty = false;
-    idb.set('handle', h).catch(() => {}); idb.set('doc', text).catch(() => {}); rememberRecent(h);
+    idb.set('handle', h).catch(() => {}); backupText(text).catch(() => {}); rememberRecent(h);
     updateStatus();
     toast(filePerm ? 'Opened ' + nb.name : 'Opened ' + nb.name + ' · click Reconnect file once to save changes');
   } catch (e) { toast('Could not open that file: ' + e.message); }
@@ -3229,7 +3466,7 @@ $('#btnInstall').onclick = async () => { if (!installPrompt) return; installProm
   resize(); renderToolbar(); openPage(); updateStatus();
   try {
     await idb.open();
-    const saved = await idb.get('doc');
+    const saved = await readBackup();
     if (saved) { try { loadJSON(saved); } catch (e) { console.warn(e); } }
     const h = await idb.get('handle');
     if (h && hasFS) {
