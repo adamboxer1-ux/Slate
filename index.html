@@ -57,6 +57,8 @@
     outline:calc(1.5px / var(--z, 1)) dashed var(--accent); outline-offset:calc(4px / var(--z, 1)); user-select:text; -webkit-user-select:text; }
 
   #uiLayer { position:fixed; inset:0; z-index:5; pointer-events:none; }
+  #guideLayer { position:fixed; inset:0; z-index:6; pointer-events:none; }
+  #guideLayer i { position:absolute; background:#e5397f; }
   .selbox { position:absolute; border:1.5px solid var(--accent); border-radius:2px; }
   .selbox.cell { border-width:3px; background:rgba(37,99,235,.05); }
   .selbox.locked { border-style:dashed; }
@@ -283,6 +285,7 @@
 </div>
 <div id="editLayer" class="world"></div>
 <div id="uiLayer"></div>
+<div id="guideLayer"></div>
 <div id="actionBar" class="panel" hidden></div>
 
 <aside id="sidebar" class="panel">
@@ -1210,13 +1213,29 @@ function resize() {
 }
 
 /* ----- text and image elements (DOM, in notebook units) ----- */
+// Text two or more ruled lines tall is nudged down so each line of it sits on a ruled line, just as
+// normal-size text does (fonts naturally sit in the middle of a tall line, which floats between rules).
+const shiftCache = new Map();
+function textShift(t) {
+  const sp = pg.settings.lineSpacing;
+  if (!sp || t.lh < sp * 1.2) return 0;
+  const key = fontCSS(t) + '|' + t.size + '|' + t.lh + '|' + sp + '|' + (t.bold ? 1 : 0);
+  if (shiftCache.has(key)) return shiftCache.get(key);
+  const nat = (L, f) => {
+    measureCtx.font = `${t.bold ? '700' : '400'} ${f}px ${fontCSS(t)}`;
+    const m = measureCtx.measureText('Hg'), A = m.fontBoundingBoxAscent || f * 0.9, D = m.fontBoundingBoxDescent || f * 0.25;
+    return (L - (A + D)) / 2 + A;
+  };
+  const v = Math.max(0, Math.round(((t.lh - sp) - (nat(t.lh, t.size) - nat(sp, Math.round(sp * TEXT_SCALE)))) * 10) / 10);
+  shiftCache.set(key, v); return v;
+}
 function placeEl(kind, it) {
   const el = objEls.get(it.id); if (!el) return;
   el.style.left = it.x + 'px'; el.style.top = it.y + 'px'; el.style.width = it.w + 'px';
   if (kind === 'image') el.style.height = it.h + 'px';
   else if (kind === 'card') el.style.fontSize = it.size + 'px';
   else { Object.assign(el.style, { fontSize: it.size + 'px', lineHeight: it.lh + 'px', color: inkCol(it.color), fontFamily: fontCSS(it),
-    fontWeight: it.bold ? '700' : '400', fontStyle: it.italic ? 'italic' : 'normal' }); }
+    fontWeight: it.bold ? '700' : '400', fontStyle: it.italic ? 'italic' : 'normal', paddingTop: textShift(it) + 'px' }); }
 }
 function syncObjects() {
   objLayer.textContent = ''; objEls.clear();
@@ -1471,6 +1490,103 @@ function gridEditCommit() {
   gridEdit = null; markDirty();
 }
 
+/* ----- Alignment guides while moving things -----
+   Like PowerPoint: while you drag a text box, picture or card (or a selection), pink lines show when its edges
+   or middle line up with other things nearby or with the box it's in, and it snaps there when close. Text also
+   snaps so it sits on the ruled lines. Hold Alt to move freely. */
+const SNAP_PX = 7;
+function snapTargets(exclude) {
+  const xs = [], ys = [];
+  for (const [k, it] of allItems()) {
+    if (k === 'stroke' || exclude.has(it.id)) continue;
+    const b = itemBox(k, it);
+    xs.push({ v: b.x0, b }, { v: (b.x0 + b.x1) / 2, b }, { v: b.x1, b });
+    ys.push({ v: b.y0, b }, { v: (b.y0 + b.y1) / 2, b }, { v: b.y1, b });
+  }
+  return { xs, ys };
+}
+function cellTargets(box) {
+  const s = pg.settings; if (s.framesOn === false) return { xs: [], ys: [] };
+  const d = frameDims(), c = cellOf({ x: (box.x0 + box.x1) / 2, y: (box.y0 + box.y1) / 2 }, d);
+  if (!c || c.col < 0 || c.row < 0) return { xs: [], ys: [] };
+  const b = { x0: c.col * d.px, y0: c.row * d.py, x1: c.col * d.px + d.fw, y1: c.row * d.py + d.fh }, m = Math.round(d.fw * 0.03);
+  return { xs: [b.x0 + m, (b.x0 + b.x1) / 2, b.x1 - m].map(v => ({ v, b, cell: true })),
+           ys: [b.y0 + m, (b.y0 + b.y1) / 2, b.y1 - m].map(v => ({ v, b, cell: true })) };
+}
+// Where a text box's top would sit on the ruled lines nearest to y.
+function lineSnapY(y, x) {
+  const sp = pg.settings.lineSpacing; if (!sp) return null;
+  const d = frameDims(), c = pg.settings.linesWhere === 'boxes' ? cellAt({ x, y: y + sp / 2 }) : null;
+  const base = c ? c.row * d.py : 0, off = Math.round(sp * 0.18);
+  return base + Math.round((y - base - off) / sp) * sp + off;
+}
+function snapBox(box, T, e, isText) {
+  if (!T || (e && e.altKey)) return { dx: 0, dy: 0, guides: [] };
+  const thr = SNAP_PX / cam.z, C = cellTargets(box);
+  const mx = [box.x0, (box.x0 + box.x1) / 2, box.x1], my = [box.y0, (box.y0 + box.y1) / 2, box.y1];
+  const best = (marks, targets) => {
+    let d = null;
+    for (const t of targets) for (const m of marks) { const g = t.v - m; if (Math.abs(g) <= thr && (d === null || Math.abs(g) < Math.abs(d))) d = g; }
+    return d;
+  };
+  const tx = T.xs.concat(C.xs), ty = T.ys.concat(C.ys);
+  let dx = best(mx, tx), dy = best(my, ty);
+  if (isText) {                                     // text: prefer sitting on a ruled line
+    const ly = lineSnapY(box.y0, box.x0);
+    if (ly != null && Math.abs(ly - box.y0) <= thr && (dy === null || Math.abs(ly - box.y0) <= Math.abs(dy) + 0.5)) dy = ly - box.y0;
+  }
+  dx = dx || 0; dy = dy || 0;
+  const nb2 = { x0: box.x0 + dx, x1: box.x1 + dx, y0: box.y0 + dy, y1: box.y1 + dy };
+  const guides = [];
+  const nmx = [nb2.x0, (nb2.x0 + nb2.x1) / 2, nb2.x1], nmy = [nb2.y0, (nb2.y0 + nb2.y1) / 2, nb2.y1];
+  for (const t of tx) if (nmx.some(m => Math.abs(m - t.v) < 0.5)) guides.push({ axis: 'x', v: t.v, a: Math.min(nb2.y0, t.b.y0), z: Math.max(nb2.y1, t.b.y1) });
+  for (const t of ty) if (nmy.some(m => Math.abs(m - t.v) < 0.5)) guides.push({ axis: 'y', v: t.v, a: Math.min(nb2.x0, t.b.x0), z: Math.max(nb2.x1, t.b.x1) });
+  return { dx, dy, guides };
+}
+function drawGuides(gs) {
+  const L = $('#guideLayer'); L.textContent = '';
+  const seen = new Set();
+  for (const g of gs) {
+    const key = g.axis + Math.round(g.v); if (seen.has(key)) continue; seen.add(key);
+    const i = document.createElement('i');
+    if (g.axis === 'x') { const p = toScreen(g.v, g.a), q = toScreen(g.v, g.z); Object.assign(i.style, { left: Math.round(p.x) + 'px', top: (p.y - 10) + 'px', width: '1px', height: (q.y - p.y + 20) + 'px' }); }
+    else { const p = toScreen(g.a, g.v), q = toScreen(g.z, g.v); Object.assign(i.style, { top: Math.round(p.y) + 'px', left: (p.x - 10) + 'px', height: '1px', width: (q.x - p.x + 20) + 'px' }); }
+    L.appendChild(i);
+  }
+}
+function clearGuides() { const L = document.getElementById('guideLayer'); if (L && L.firstChild) L.textContent = ''; }
+// Move one item to (nx, ny), snapping and showing guides.
+function snapPlace(kind, it, nx, ny, a, e) {
+  if (!a.T) { a.T = snapTargets(new Set([it.id])); const b = itemBox(kind, it); a.bw = b.x1 - b.x0; a.bh = b.y1 - b.y0; }
+  const r = snapBox({ x0: nx, y0: ny, x1: nx + a.bw, y1: ny + a.bh }, a.T, e, kind === 'text');
+  it.x = nx + r.dx; it.y = ny + r.dy; drawGuides(r.guides);
+}
+
+// Insert / delete a box in one row: only that row's boxes from there on shift along. The grid only gets
+// wider if something would otherwise be pushed off the end of the row.
+function boxOp(op, col, row) {
+  endEdit();
+  const d = frameDims(), s = pg.settings, before = { ...s }, after = { ...s };
+  const items = allItems().map(([k, it]) => ({ k, it, ...cellOf(itemAnchor(k, it), d) })).filter(g => g.row === row);
+  const actions = [], moves = [];
+  if (op === 'delBox') {
+    const doomed = items.filter(g => g.col === col);
+    if (doomed.length && !confirm(`Delete box ${row + 1}.${col + 1} and the ${doomed.length} thing${doomed.length > 1 ? 's' : ''} in it? The boxes after it in this row move back one.`)) return;
+    const strokes = doomed.filter(g => g.k === 'stroke').map(g => g.it);
+    const objs = doomed.filter(g => g.k !== 'stroke').map(g => snap(g.k, g.it));
+    if (strokes.length) actions.push({ type:'erase', strokes });
+    if (objs.length) actions.push({ type:'objs', before:objs, after:objs.map(o => ({ ...o, data:null })) });
+    for (const g of items) if (g.col > col) moves.push({ kind:g.k, id:g.it.id, dx: -d.px, dy: 0 });
+  } else {
+    let lastUsed = -1;
+    for (const g of items) if (g.col >= col) { moves.push({ kind:g.k, id:g.it.id, dx: d.px, dy: 0 }); lastUsed = Math.max(lastUsed, g.col); }
+    if (lastUsed + 1 >= s.cols) after.cols = lastUsed + 2;
+  }
+  actions.push({ type:'settings', before, after });
+  if (moves.length) actions.push({ type:'move', items:moves });
+  commit({ type:'batch', actions });
+  toast(op === 'delBox' ? 'Box deleted' : 'Box inserted');
+}
 // Insert / delete whole rows and columns, shifting everything after them like a table.
 function gridOp(op, idx) {
   endEdit();
@@ -1641,9 +1757,9 @@ function renderActionBar() {
     h = `<button data-act="drag" title="Drag to move this text" style="cursor:move">✥ Move</button>${tools}<button data-act="done"><b>Done</b></button>`;
   } else if (sel && sel.kind === 'cell') {
     key = 'cell' + sel.col + ',' + sel.row + !!titleOf();
-    h = `${sel.col === 0 && sel.row === 0 ? `<button data-act="titleScreen"><b>${titleOf() ? 'Edit title screen' : 'Make title screen'}</b></button><div class="brk"></div>` : ''}<span class="abl">Column ${sel.col + 1}</span>
-         <button data-act="insColL">⇤ Insert left</button><button data-act="insColR">Insert right ⇥</button>
-         <button data-act="delCol" class="danger">Delete</button><div class="brk"></div>
+    h = `${sel.col === 0 && sel.row === 0 ? `<button data-act="titleScreen"><b>${titleOf() ? 'Edit title screen' : 'Make title screen'}</b></button><div class="brk"></div>` : ''}<span class="abl">Box ${sel.row + 1}.${sel.col + 1}</span>
+         <button data-act="insColL" title="Add an empty box here; the rest of this row moves along one">⇤ Insert box before</button><button data-act="insColR" title="Add an empty box after this one; the rest of this row moves along one">Insert box after ⇥</button>
+         <button data-act="delCol" class="danger" title="Remove this box; the rest of this row moves back one">Delete box</button><div class="brk"></div>
 
          <span class="abl">Row ${sel.row + 1}</span>
          <button data-act="insRowA">⤒ Insert above</button><button data-act="insRowB">Insert below ⤓</button>
@@ -1702,9 +1818,9 @@ $('#actionBar').addEventListener('click', e => {
   if (sel && sel.kind === 'cell') {
     const { col, row } = sel;
     if (act === 'titleScreen') return openTitleEditor();
-    if (act === 'insColL') gridOp('insCol', col);
-    if (act === 'insColR') { gridOp('insCol', col + 1); setSel({ kind:'cell', col: col + 1, row }); }
-    if (act === 'delCol') gridOp('delCol', col);
+    if (act === 'insColL') boxOp('insBox', col, row);
+    if (act === 'insColR') { boxOp('insBox', col + 1, row); setSel({ kind:'cell', col: col + 1, row }); }
+    if (act === 'delCol') boxOp('delBox', col, row);
     if (act === 'insRowA') gridOp('insRow', row);
     if (act === 'insRowB') { gridOp('insRow', row + 1); setSel({ kind:'cell', col, row: row + 1 }); }
     if (act === 'delRow') gridOp('delRow', row);
@@ -2113,7 +2229,7 @@ function styleEditor() {
   const { t, ta } = editing;
   autoWidth(t, editorRuns());
   Object.assign(ta.style, { left: t.x + 'px', top: t.y + 'px', width: t.w + 'px', fontSize: t.size + 'px', lineHeight: t.lh + 'px', color: inkCol(t.color),
-    fontFamily: fontCSS(t), fontWeight: t.bold ? '700' : '400', fontStyle: t.italic ? 'italic' : 'normal' });
+    fontFamily: fontCSS(t), fontWeight: t.bold ? '700' : '400', fontStyle: t.italic ? 'italic' : 'normal', paddingTop: textShift(t) + 'px' });
   ta.style.height = 'auto'; ta.style.minHeight = t.lh + 'px';
 }
 let cardEdit = null;
@@ -2255,7 +2371,7 @@ function createTextAt(w, text = '') {
   const x = w.x, y = base + Math.floor((w.y - base) / sp) * sp + Math.round(sp * 0.18);
   const c = cellAt(w);
   const right = c ? c.col * d.px + d.fw - 20 : x + 900;
-  const t = { id:uid(), x, y, w: 300, auto: true, maxW: Math.max(300, right - x), text, size: Math.round(sp * TEXT_SCALE), lh: sp, color: lastInkColor, font: lastFont };
+  const t = { id:uid(), x, y, w: 300, auto: true, maxW: Math.max(300, right - x), text, size: Math.round(sp * TEXT_SCALE), lh: sp, color: '#111111', font: lastFont };
   pg.texts.push(t);
   syncObjects();
   startEdit(t, true);
@@ -2302,14 +2418,32 @@ document.addEventListener('paste', e => {
   if (titleEdit && files.length) { e.preventDefault(); setTitleImage(files[0]); return; }
   if (titleEdit) return;
   if (editing && cd.getData('text/plain')) return;            // typing in a text box: paste the words
+  if (e.target.closest && e.target.closest('input, textarea') && cd.getData('text/plain')) return;   // a form field or card: its own paste
+  // Copying from Word, PowerPoint or Excel puts the words AND a picture of them on the clipboard: paste the words.
+  // Ctrl+Shift+V pastes the picture instead. A screenshot (a picture with no words) still pastes as a picture.
+  const words = (cd.getData('text/plain') || '').replace(/\r\n?/g, '\n');
+  if (files.length && words.trim() && !pasteAsPicture && !(clip && words === clip.marker) && !cardEdit && !(sel && sel.kind === 'card')) {
+    e.preventDefault(); createTextAt(pasteSpot(), words.replace(/\s+$/, '')); return;
+  }
   if (files.length && cardEdit) { e.preventDefault(); attachCardImage(files[0], cardEdit.field || 'a'); return; }
   if (files.length && sel && sel.kind === 'card') { e.preventDefault(); attachCardImage(files[0], 'a'); return; }
   if (files.length) { e.preventDefault(); insertImages(files); return; }
   if (editing || (e.target.closest && e.target.closest('input, textarea'))) return;
   const text = cd.getData('text/plain');
   if (clip && (text === clip.marker || !text)) { e.preventDefault(); pasteClip(); return; }
-  if (text) { e.preventDefault(); createTextAt(toWorld(innerWidth / 2, innerHeight / 2), text); }
+  if (text) { e.preventDefault(); createTextAt(pasteSpot(), text.replace(/\r\n?/g, '\n').replace(/\s+$/, '')); }
 });
+// Pasted words go where the pointer last was (if it's on screen), else the middle of the view.
+let lastHover = null, pasteAsPicture = false;
+window.addEventListener('pointermove', e => { lastHover = { x: e.clientX, y: e.clientY }; }, { passive: true });
+window.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'v' || e.key === 'V')) { pasteAsPicture = true; setTimeout(() => { pasteAsPicture = false; }, 400); }
+}, true);
+function pasteSpot() {
+  const h = lastHover;
+  if (h && h.x > 80 && h.y > 60 && h.x < innerWidth - 40 && h.y < innerHeight - 40) return toWorld(h.x, h.y);
+  return toWorld(innerWidth / 2, innerHeight / 2);
+}
 let dragDepth = 0;
 window.addEventListener('dragenter', e => { if ([...e.dataTransfer.types].includes('Files')) { dragDepth++; $('#dropHint').style.display = 'flex'; } });
 window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; $('#dropHint').style.display = 'none'; } });
@@ -2417,7 +2551,7 @@ function selectMove(e) {
   const w = toWorld(e.clientX, e.clientY), dist = Math.hypot(e.clientX - active.sx, e.clientY - active.sy);
   if (dist > 4) active.moved = true;
   if (active.sub === 'move' && active.moved) {
-    active.item.x = active.ox + (w.x - active.w0.x); active.item.y = active.oy + (w.y - active.w0.y);
+    snapPlace(active.kind, active.item, active.ox + (w.x - active.w0.x), active.oy + (w.y - active.w0.y), active, e);
     placeEl(active.kind, active.item); updateSelUI();
   } else if (active.sub === 'resize') {
     const it = active.item, b = active.before, nw = Math.max(sel.kind === 'text' ? 80 : 20, b.w + (w.x - active.w0.x));
@@ -2430,13 +2564,21 @@ function selectMove(e) {
     const L = active.lasso, last = L[L.length - 1];
     if (Math.hypot((w.x - last.x) * cam.z, (w.y - last.y) * cam.z) > 3) { L.push(w); scheduleLasso(); }
   } else if (active.sub === 'mmove' && active.moved) {
-    const dx = w.x - active.w0.x, dy = w.y - active.w0.y;
+    let dx = w.x - active.w0.x, dy = w.y - active.w0.y;
+    if (!active.T) {
+      active.T = snapTargets(new Set(sel.items.map(r => r.id)));
+      const b = multiBox(); active.b0 = { x0: b.x0 - active.applied.x, y0: b.y0 - active.applied.y, x1: b.x1 - active.applied.x, y1: b.y1 - active.applied.y };
+      active.allText = sel.items.every(r => r.kind === 'text');
+    }
+    const b0 = active.b0, r = snapBox({ x0: b0.x0 + dx, y0: b0.y0 + dy, x1: b0.x1 + dx, y1: b0.y1 + dy }, active.T, e, active.allText);
+    dx += r.dx; dy += r.dy; drawGuides(r.guides);
     moveGroup(dx - active.applied.x, dy - active.applied.y); active.applied = { x:dx, y:dy };
   } else if (active.sub === 'mscale') {
     groupScaleTo(w);
   }
 }
 function selectUp(a) {
+  clearGuides();
   if (a.sub === 'move' && a.moved) {
     const it = a.item, dx = it.x - a.ox, dy = it.y - a.oy;
     translateItem(a.kind, it, -dx, -dy);
@@ -2729,7 +2871,7 @@ live.addEventListener('pointermove', e => {
     editHandleMove(e);
   } else if (active.mode === 'text') {
     if (Math.hypot(e.clientX - active.sx, e.clientY - active.sy) > 4) active.moved = true;
-    if (active.moved) { const w = toWorld(e.clientX, e.clientY); active.item.x = active.ox + w.x - active.w0.x; active.item.y = active.oy + w.y - active.w0.y; placeEl('text', active.item); }
+    if (active.moved) { const w = toWorld(e.clientX, e.clientY); snapPlace('text', active.item, active.ox + w.x - active.w0.x, active.oy + w.y - active.w0.y, active, e); placeEl('text', active.item); }
   } else if (active.mode === 'select') {
     selectMove(e);
   } else if (cur) {
@@ -2822,8 +2964,9 @@ function finishAction() {
     else if (a.erased.length) { pushUndo({ type:'erase', strokes:a.erased }); invalidateBounds(); requestRender(); markDirty(); }
   } else if (a.mode === 'draw' && cur) commitStroke();
   else if (a.mode === 'select') selectUp(a);
-  else if (a.mode === 'editresize' || a.mode === 'editmove') { if (editing) editing.ta.focus({ preventScroll:true }); }
+  else if (a.mode === 'editresize' || a.mode === 'editmove') { clearGuides(); if (editing) editing.ta.focus({ preventScroll:true }); }
   else if (a.mode === 'text' && a.item) {
+    clearGuides();
     if (a.moved) { const it = a.item, dx = it.x - a.ox, dy = it.y - a.oy; translateItem('text', it, -dx, -dy); commit({ type:'move', items:[{ kind:'text', id:it.id, dx, dy }] }); }
     else startEdit(a.item, false);
   }
@@ -2881,7 +3024,7 @@ function editHandleMove(e) {
   const t = editing && editing.t; if (!t) return;
   const dx = (e.clientX - active.sx) / cam.z, dy = (e.clientY - active.sy) / cam.z;
   if (active.mode === 'editresize') { t.auto = false; t.w = Math.max(80, active.ow + dx); }
-  else { t.x = active.ox + dx; t.y = active.oy + dy; }
+  else snapPlace('text', t, active.ox + dx, active.oy + dy, active, e);
   styleEditor(); updateSelUI();
 }
 

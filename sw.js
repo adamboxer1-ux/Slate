@@ -1,6 +1,6 @@
 // Slate service worker: makes the app work offline and quietly picks up new versions.
 // Bump VERSION whenever the app files change.
-const VERSION = 'slate-34';
+const VERSION = 'slate-35';
 const FILES = ['./', './index.html', './manifest.webmanifest', './icons/icon-48.png', './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png'];
 
 self.addEventListener('install', e => {
