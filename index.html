@@ -67,6 +67,7 @@
     -webkit-backdrop-filter:blur(18px) saturate(1.5); backdrop-filter:blur(18px) saturate(1.5); color:var(--text); }
   body.noglass .panel { background:var(--panel-solid); -webkit-backdrop-filter:none; backdrop-filter:none; }
   #live.nocursor { cursor:none; }
+  #live.overlink { cursor:pointer !important; }
   body[data-ui="dark"] input, body[data-ui="dark"] select { background:var(--field); color:var(--text); border-color:var(--border); }
   body[data-ui="dark"] .seg button { background:var(--field); color:var(--text); }
   #toolbar { position:fixed; left:10px; top:50%; transform:translateY(-50%); z-index:10; padding:6px;
@@ -1937,6 +1938,12 @@ function applyLink(range, l) {
   setRuns(t, clean); fillRich(editing.ta, t, clean);
   styleEditor(); updateSelUI();
 }
+// Hovering a link's play button (or a reveal button) shows the pointing hand.
+live.addEventListener('pointermove', e => {
+  const over = !e.buttons && !!(linkHitAt(e.clientX, e.clientY) || revealHitAt(e.clientX, e.clientY));
+  if (over !== live.classList.contains('overlink')) live.classList.toggle('overlink', over);
+});
+live.addEventListener('pointerleave', () => live.classList.remove('overlink'));
 // Tapping a link's little icon opens it (the pen can still write over the words themselves).
 function linkHitAt(sx, sy) {
   for (const ic of objLayer.querySelectorAll('.lk-ico')) {
