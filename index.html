@@ -1837,7 +1837,12 @@ function renderActionBar() {
     h = `<span class="abl">Line</span>${cols.map(c => `<button class="sw${(sh.stroke || '').toLowerCase() === c.toLowerCase() ? ' on' : ''}" data-act="sstroke" data-c="${c}" style="background:${c}" title="Line colour"></button>`).join('')}
          <button data-act="thinner" title="Thinner line">−</button><button data-act="thicker" title="Thicker line">+</button>
          ${open ? '' : `<div class="brk"></div><span class="abl">Fill</span><button class="sw nofill${!sh.fill ? ' on' : ''}" data-act="sfill" data-c="" title="No fill"></button>${SHAPE_FILLS.map(c => `<button class="sw${(sh.fill || '').toLowerCase() === c.toLowerCase() ? ' on' : ''}" data-act="sfill" data-c="${c}" style="background:${c}" title="Fill"></button>`).join('')}`}
-         ${sh.type === 'axes' || sh.type === 'axes4' ? `<button data-act="ticks" style="${sh.ticks ? 'background:var(--on);color:var(--accent)' : ''}">Ticks</button>` : ''}
+         ${sh.type === 'axes' || sh.type === 'axes4' ? (() => { const on = v => v ? 'background:var(--on);color:var(--accent)' : ''; return `<div class="brk"></div>
+           <button data-act="grid" style="${on(sh.grid)}" title="Graph-paper lines at every square">Grid</button>
+           <button data-act="fine" style="${on(sh.fine)}" title="Five small squares inside each big one">Fine grid</button>
+           <button data-act="ticks" style="${on(sh.ticks)}" title="Marks along the axes">Ticks</button>
+           <span class="abl">Across</span><button data-act="nx-" title="Fewer squares across">−</button><span class="abl" style="min-width:1.6em;text-align:center">${sh.nx || 10}</span><button data-act="nx+" title="More squares across">+</button>
+           <span class="abl">Up</span><button data-act="ny-" title="Fewer squares up">−</button><span class="abl" style="min-width:1.6em;text-align:center">${sh.ny || 10}</span><button data-act="ny+" title="More squares up">+</button>`; })() : ''}
          <div class="brk"></div><button data-act="dup">Duplicate</button><button data-act="front">Bring to front</button><button data-act="delete" class="danger">Delete</button>`;
   } else if (sel && sel.kind === 'card') {
     const k = selItem();
@@ -1922,6 +1927,12 @@ $('#actionBar').addEventListener('click', e => {
     if (act === 'sfill') { app.shapeFill = b.dataset.c || null; saveApp(); return change(o => { o.fill = b.dataset.c || null; }); }
     if (act === 'thicker' || act === 'thinner') return change(o => { o.sw = Math.max(1, Math.min(40, Math.round((o.sw || 4) * (act === 'thicker' ? 1.4 : 1 / 1.4) * 10) / 10)); app.shapeSw = o.sw; saveApp(); });
     if (act === 'ticks') return change(o => { o.ticks = !o.ticks; });
+    if (act === 'grid') return change(o => { o.grid = !o.grid; });
+    if (act === 'fine') return change(o => { o.fine = !o.fine; if (o.fine) o.grid = true; });
+    if (/^n[xy][+-]$/.test(act)) return change(o => {
+      const k = act.slice(0, 2), step = o.type === 'axes4' ? 2 : 1;
+      o[k] = Math.max(step, Math.min(60, (o[k] || 10) + (act[2] === '+' ? step : -step)));
+    });
     if (act === 'front') { pg.shapes = pg.shapes.filter(x => x !== it).concat([it]); syncObjects(); markDirty(); return; }
   }
   if (sel.kind === 'card') {
@@ -2561,23 +2572,38 @@ function shapeSVG(sh) {
     d = `M${fmt(x1)} ${fmt(y1)}L${fmt(x2)} ${fmt(y2)}`;
     if (sh.type !== 'line') d += arrowHead(x1, y1, x2, y2, L);
     if (sh.type === 'arrow2') d += arrowHead(x2, y2, x1, y1, L);
-  } else if (sh.type === 'axes') {
-    d = `M0 ${fmt(h)}L0 0${arrowHead(0, h, 0, 0, L)}M0 ${fmt(h)}L${fmt(w)} ${fmt(h)}${arrowHead(0, h, w, h, L)}`;
-    if (sh.ticks) {
-      const t = L * 0.45, nx = 10, ny = 10, ux = (w - L * 1.6) / nx, uy = (h - L * 1.6) / ny;
-      for (let i = 1; i <= nx; i++) d += `M${fmt(i * ux)} ${fmt(h - t)}L${fmt(i * ux)} ${fmt(h + t)}`;
-      for (let i = 1; i <= ny; i++) d += `M${fmt(-t)} ${fmt(h - i * uy)}L${fmt(t)} ${fmt(h - i * uy)}`;
-    }
-  } else if (sh.type === 'axes4') {
-    d = `M0 ${fmt(h / 2)}L${fmt(w)} ${fmt(h / 2)}${arrowHead(0, h / 2, w, h / 2, L)}${arrowHead(w, h / 2, 0, h / 2, L)}`
-      + `M${fmt(w / 2)} ${fmt(h)}L${fmt(w / 2)} 0${arrowHead(w / 2, h, w / 2, 0, L)}${arrowHead(w / 2, 0, w / 2, h, L)}`;
-    if (sh.ticks) {
-      const t = L * 0.45, n = 5, ux = (w / 2 - L * 1.6) / n, uy = (h / 2 - L * 1.6) / n;
-      for (let i = 1; i <= n; i++) for (const sg of [-1, 1]) {
-        d += `M${fmt(w / 2 + sg * i * ux)} ${fmt(h / 2 - t)}L${fmt(w / 2 + sg * i * ux)} ${fmt(h / 2 + t)}`;
-        d += `M${fmt(w / 2 - t)} ${fmt(h / 2 + sg * i * uy)}L${fmt(w / 2 + t)} ${fmt(h / 2 + sg * i * uy)}`;
+  } else if (sh.type === 'axes' || sh.type === 'axes4') {
+    // Graph axes. nx / ny: how many squares across and up (for four quadrants, across the whole width).
+    // grid: graph-paper lines at every square; fine: five small squares inside each; ticks: marks on the axes.
+    const four = sh.type === 'axes4', nx = Math.max(1, sh.nx || 10), ny = Math.max(1, sh.ny || 10);
+    const ax = four ? w / 2 : 0, ay = four ? h / 2 : h;                       // where the axes cross
+    const spanX = four ? (w / 2 - L * 1.6) * 2 : w - L * 1.6, spanY = four ? (h / 2 - L * 1.6) * 2 : h - L * 1.6;
+    const ux = spanX / nx, uy = spanY / ny;
+    const gx0 = four ? ax - ux * nx / 2 : 0, gy1 = four ? ay + uy * ny / 2 : h, gx1 = gx0 + ux * nx, gy0 = gy1 - uy * ny;
+    let g = '';
+    if (sh.grid) {
+      const col = inkCol(sh.stroke || '#111111');
+      g += `<rect x="${fmt(gx0)}" y="${fmt(gy0)}" width="${fmt(gx1 - gx0)}" height="${fmt(gy1 - gy0)}" fill="${TH.card}"/>`;   // plain paper behind the grid
+      if (sh.fine) {
+        let f = '';
+        for (let i = 0; i <= nx * 5; i++) if (i % 5) f += `M${fmt(gx0 + i * ux / 5)} ${fmt(gy0)}V${fmt(gy1)}`;
+        for (let j = 0; j <= ny * 5; j++) if (j % 5) f += `M${fmt(gx0)} ${fmt(gy0 + j * uy / 5)}H${fmt(gx1)}`;
+        g += `<path d="${f}" fill="none" stroke="${col}" stroke-opacity=".12" stroke-width="${fmt(Math.max(0.6, sw * 0.18))}"/>`;
       }
+      let m = '';
+      for (let i = 0; i <= nx; i++) m += `M${fmt(gx0 + i * ux)} ${fmt(gy0)}V${fmt(gy1)}`;
+      for (let j = 0; j <= ny; j++) m += `M${fmt(gx0)} ${fmt(gy0 + j * uy)}H${fmt(gx1)}`;
+      g += `<path d="${m}" fill="none" stroke="${col}" stroke-opacity=".3" stroke-width="${fmt(Math.max(0.8, sw * 0.3))}"/>`;
     }
+    if (four) d = `M0 ${fmt(ay)}L${fmt(w)} ${fmt(ay)}${arrowHead(0, ay, w, ay, L)}${arrowHead(w, ay, 0, ay, L)}`
+      + `M${fmt(ax)} ${fmt(h)}L${fmt(ax)} 0${arrowHead(ax, h, ax, 0, L)}${arrowHead(ax, 0, ax, h, L)}`;
+    else d = `M0 ${fmt(h)}L0 0${arrowHead(0, h, 0, 0, L)}M0 ${fmt(h)}L${fmt(w)} ${fmt(h)}${arrowHead(0, h, w, h, L)}`;
+    if (sh.ticks) {
+      const t = L * 0.45;
+      for (let i = 0; i <= nx; i++) { const x = gx0 + i * ux; if (Math.abs(x - ax) > 0.5) d += `M${fmt(x)} ${fmt(ay - t)}L${fmt(x)} ${fmt(ay + t)}`; }
+      for (let j = 0; j <= ny; j++) { const y = gy0 + j * uy; if (Math.abs(y - ay) > 0.5) d += `M${fmt(ax - t)} ${fmt(y)}L${fmt(ax + t)} ${fmt(y)}`; }
+    }
+    return g + `<path d="${d}" fill="none" ${st}/>`;
   }
   return `<path d="${d}" fill="none" ${st}/>`;
 }
@@ -2622,6 +2648,7 @@ function shapeDown(e, t) {
   const sh = { id: uid(), x: w.x, y: w.y, w: 0, h: 0, ...shapeStyle() };
   if (kind === 'triangle' || kind === 'rtriangle') { sh.type = 'poly'; sh.pts = kind === 'triangle' ? TRI : RTRI; } else sh.type = kind;
   if (SHAPE_OPEN.includes(sh.type)) delete sh.fill;
+  if (sh.type === 'axes' || sh.type === 'axes4') Object.assign(sh, { grid: true, ticks: true, nx: 10, ny: 10 });   // a ready-made graph
   const el = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); el.setAttribute('class', 'shp');
   objLayer.appendChild(el); objEls.set(sh.id, el);
   active.shape = sh; active.w0 = w; active.kind0 = kind;
