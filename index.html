@@ -404,6 +404,7 @@
   </div>
   <label class="check"><input type="checkbox" data-app="glass"> Frosted-glass panels</label>
   <label class="check"><input type="checkbox" data-app="bookletAsk"> Ask how to insert each booklet</label>
+  <button class="btn" id="getWordHelper" type="button" style="align-self:flex-start">Get the Word → PDF helper (Windows)</button>
   <p class="note">If the pen ever feels laggy on a big screen, try turning frosted glass off.</p>
 
   <h3>Input (this computer)</h3>
@@ -1998,9 +1999,12 @@ $('#bookletInput').addEventListener('change', e => { const f = e.target.files[0]
 async function startBooklet(file) {
   endEdit();
   if (/\.docx?$/i.test(file.name)) {
-    return modal(`<h2>Save it as a PDF first</h2>
+    const r = await modal(`<h2>Make a PDF of it first</h2>
       <p>Slate can't read Word files directly, but a PDF of the booklet works perfectly and looks exactly like the Word document.</p>
-      <p class="eg">In Word: <b>File → Save a Copy</b> (or Save As) → choose <b>PDF</b> → Save.<br>Then insert or drop that PDF here.</p>`, [['OK', true, true]]);
+      <p class="eg"><b>Quickest, on Windows:</b> get the Slate Word helper (once per computer). Then right-click any Word file → <b>Send to → Slate booklet (PDF)</b>, and the PDF appears next to it.</p>
+      <p style="font-size:14px">Or in Word: <b>File → Save a Copy</b> → choose <b>PDF</b> → Save. Then insert or drop that PDF here.</p>`, [['OK', 0], ['Get the Word helper', 1, true]]);
+    if (r === 1) getWordHelper();
+    return;
   }
   let pdf;
   try { busy('Opening ' + file.name + '…'); pdf = await openPdf(file); }
@@ -2020,6 +2024,15 @@ async function startBooklet(file) {
   else if (choice.mode === 'boxes') insertBookletBoxes(pages, choice.start);
   else addBookletToPanel(name, pages, nums);
   if (app.bookletAsk === false) toast(`Booklet added (${({ side: 'down the side', boxes: 'one page per box', panel: 'in the booklet panel' })[choice.mode]}). To choose each time: Settings`);
+}
+function getWordHelper() {
+  const a = document.createElement('a'); a.href = 'helper/Install-Slate-Word-helper.cmd'; a.download = 'Install Slate Word helper.cmd';
+  document.body.appendChild(a); a.click(); a.remove();
+  modal(`<h2>Installing the Word helper</h2>
+    <p>1. Open the file that just downloaded, <b>Install Slate Word helper</b>. If Chrome asks, choose <b>Keep</b>.</p>
+    <p>2. If Windows says “Windows protected your PC”, click <b>More info → Run anyway</b>. It only adds an item to the Send to menu, for you alone.</p>
+    <p class="eg">Then right-click a Word file → <b>Send to → Slate booklet (PDF)</b>. On Windows 11, Send to is under <b>Show more options</b> (or hold Shift as you right-click). The PDF appears next to the Word file: right-click it → <b>Open with → Slate</b>, or drag it in.</p>
+    <p style="font-size:13px;color:var(--muted)">It needs Microsoft Word installed. To remove it, run the same file again. Some school computers block scripts: if so, use File → Save a Copy → PDF in Word instead.</p>`, [['OK', true, true]]);
 }
 function firstEmptyRow() {
   const d = frameDims(); let r = -1;
@@ -2146,6 +2159,7 @@ function renderBookletPanel() {
   panel.querySelectorAll('.bp-page').forEach(el => el.addEventListener('pointerdown', e => bpPointerDown(e, el, bk.pages[+el.dataset.i])));
   panel.querySelector('.bp-list').scrollTop = keepScroll;            // stay where you were in the booklet
 }
+$('#getWordHelper').onclick = () => getWordHelper();
 $('#bookletTab').onclick = () => { app.bookletPanelOpen = true; saveApp(); renderBookletPanel(); };
 function bpPointerDown(e, el, p) {
   if (e.button > 0) return;
@@ -4517,8 +4531,9 @@ if ('launchQueue' in window) {
     if (started) openLaunchedFile(params.files[0]); else launchFile = params.files[0];
   });
 }
-// A notebook double-clicked in File Explorer.
+// A notebook double-clicked in File Explorer (or a PDF opened with Slate: it becomes a booklet).
 async function openLaunchedFile(h) {
+  if (/\.pdf$/i.test(h.name || '')) { try { return startBooklet(await h.getFile()); } catch (e) { return toast('Could not open that PDF'); } }
   try {
     if (fileHandle && (await fileHandle.isSameEntry(h).catch(() => false))) { toast(nb.name + ' is already open'); return; }
     if (!(await leaveNotebook())) return;
