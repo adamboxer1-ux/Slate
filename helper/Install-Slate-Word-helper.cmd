@@ -26,7 +26,9 @@ exit /b 1
 # Slate Word helper. Makes a PDF next to each Word file it's given (using Word itself, so it looks exactly
 # like the document; the Word file is only read) and opens it in Slate, which asks where to put the booklet.
 # Run with -Setup to install or remove the "Open with > Slate" and "Send to > Slate" menu items.
-param([switch]$Setup, [Parameter(ValueFromRemainingArguments = $true)][string[]]$Paths)
+param([switch]$Setup, [switch]$SelfUpdate, [switch]$RefreshMenus, [Parameter(ValueFromRemainingArguments = $true)][string[]]$Paths)
+$HelperVersion = 3      # bump this, and helper/version.txt on the site, whenever the helper changes
+$Site = 'https://adamboxer1-ux.github.io/Slate/helper/'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [Windows.Forms.Application]::EnableVisualStyles()
 
@@ -111,6 +113,36 @@ function Uninstall-Helper {
   foreach ($e in $AllExt) { Remove-ItemProperty -Path "$Classes\$e\OpenWithProgids" -Name $ProgId -ErrorAction SilentlyContinue }
   Remove-Item -Path "$Classes\$ProgId" -Recurse -ErrorAction SilentlyContinue
 }
+# ---------------- keeping itself up to date ----------------
+# After it has been used, the helper checks Slate's own site (at most once a day, in the background) and,
+# if there's a newer version, replaces itself and refreshes its menu items. Nothing happens if offline.
+if ($RefreshMenus) { if (Test-Installed) { try { Install-Helper } catch {} }; exit }
+if ($SelfUpdate) {
+  try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $wc = New-Object Net.WebClient
+    $latest = [int](($wc.DownloadString($Site + 'version.txt')).Trim())
+    if ($latest -gt $HelperVersion) {
+      $text = $wc.DownloadString($Site + 'Install-Slate-Word-helper.cmd')
+      $mark = '#' + '#SLATE-SCRIPT#' + '#'
+      $i = $text.IndexOf($mark)
+      if ($i -ge 0 -and $text.Contains('function Install-Helper')) {
+        [IO.File]::WriteAllText($Me, $text.Substring($i), (New-Object Text.UTF8Encoding $true))
+        Start-Process -FilePath $PS -WindowStyle Hidden -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $Me + '" -RefreshMenus')
+      }
+    }
+  } catch {}
+  exit
+}
+function Start-UpdateCheck {
+  try {
+    $stamp = Join-Path (Split-Path $Me) 'last-update-check.txt'
+    if ((Test-Path -LiteralPath $stamp) -and ((Get-Date) - (Get-Item -LiteralPath $stamp).LastWriteTime).TotalHours -lt 20) { return }
+    Set-Content -LiteralPath $stamp -Value (Get-Date -Format o)
+    Start-Process -FilePath $PS -WindowStyle Hidden -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $Me + '" -SelfUpdate')
+  } catch {}
+}
+
 if ($Setup) {
   $installed = Test-Installed
   $f = New-Window 'Slate helper' 520 300
@@ -132,7 +164,7 @@ if ($Setup) {
   try {
     if ($script:choice -eq 'install') {
       Install-Helper
-      Show-Message 'Installed' "Right-click a Word file or PowerPoint deck > Open with > Slate.`nFor several files: select them > Send to > Slate.`n`nSlate needs to be installed as an app (the Install button in Slate's top bar)."
+      Show-Message 'Installed' "Right-click a Word file or PowerPoint deck > Open with > Slate.`nFor several files: select them > Send to > Slate.`n`nSlate needs to be installed as an app (the Install button in Slate's top bar).`n`nThe helper keeps itself up to date."
     } elseif ($script:choice -eq 'uninstall') {
       Uninstall-Helper
       Show-Message 'Removed' 'The Slate items are gone from your right-click menu. Your Word files and PDFs are untouched.'
@@ -232,6 +264,7 @@ $win.Add_Shown({
 })
 [void]$win.ShowDialog()
 [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+Start-UpdateCheck
 
 $notes = @()
 if ($script:made.Count -and -not $script:opened) {
