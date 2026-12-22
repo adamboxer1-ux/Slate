@@ -143,6 +143,24 @@
   #actionBar .brk { flex-basis:100%; height:0; }
 
   .popover { position:fixed; z-index:30; width:260px; padding:12px; display:flex; flex-direction:column; gap:10px; }
+  .lnk { text-decoration:underline; text-decoration-thickness:.07em; text-underline-offset:.15em; }
+  .lk-ico { display:inline-flex; align-items:center; justify-content:center; width:1.05em; height:1.05em; margin:0 .08em 0 .22em; border-radius:50%;
+    background:var(--accent); color:#fff; vertical-align:-.12em; text-decoration:none; }
+  .lk-ico svg { width:.52em; height:.52em; }
+  #linkPop { width:300px; }
+  #linkPop input { font:inherit; font-size:14px; padding:7px 9px; border:1px solid var(--border); border-radius:8px; min-width:0; flex:1; background:var(--field, #fff); color:var(--text); }
+  #linkPop .lp-row { display:flex; gap:6px; }
+  #linkPop .lp-note { font-size:12px; color:var(--muted); }
+  #modalBack { position:fixed; inset:0; z-index:60; background:rgba(15,20,30,.42); display:flex; align-items:center; justify-content:center; }
+  #modalBack .modal { width:min(520px, calc(100vw - 40px)); padding:24px 26px; display:flex; flex-direction:column; gap:12px; font-size:15px; line-height:1.5; }
+  #modalBack .modal h2 { margin:0; font-size:20px; }
+  #modalBack .modal p { margin:0; }
+  #modalBack .modal .eg { padding:10px 12px; border-radius:10px; background:var(--on); font-size:14px; }
+  #modalBack .modal .actions { display:flex; justify-content:flex-end; gap:8px; margin-top:6px; }
+  #player { position:fixed; inset:0; z-index:70; background:rgba(0,0,0,.92); display:flex; align-items:center; justify-content:center; }
+  #player video { max-width:100%; max-height:100%; width:100%; height:100%; object-fit:contain; background:#000; }
+  #player .pl-close { position:absolute; top:14px; right:16px; z-index:2; width:44px; height:44px; border-radius:50%; border:0; background:rgba(255,255,255,.14); color:#fff; font-size:24px; cursor:pointer; }
+  #player .pl-name { position:absolute; top:22px; left:22px; color:rgba(255,255,255,.75); font:500 14px Poppins, sans-serif; }
   .seg { display:flex; border:1px solid var(--border); border-radius:8px; overflow:hidden; }
   .seg button { flex:1; border:0; background:#fff; padding:7px; cursor:pointer; }
   .seg button.on { background:#1f2328; color:#fff; }
@@ -440,20 +458,20 @@ function autoWidth(t, runs) {
     const parts = r.t.split('\n');
     parts.forEach((seg, k) => { if (k) { m = Math.max(m, cur); cur = 0; } cur += measureCtx.measureText(seg).width; });
   }
-  m = Math.max(m, cur);
+  m = Math.max(m, cur) + (runs || runsOf(t)).filter(r => r.l).length * t.size * 1.25;
   t.w = Math.max(t.size * 4, Math.min(t.maxW || 1600, Math.ceil(m + t.size * 0.8)));
 }
 /* ----- Mixed formatting inside one text box -----
    A text box always keeps its plain words in `text`, so older copies of Slate can still open the notebook
    (they just show it without the mixed formatting). When parts are formatted differently, `rich` also
    holds the pieces: [{ t:'words', b:1 (bold), i:1 (italic), c:'#colour' }]. */
-const runStyle = r => (r.b ? 1 : 0) + '|' + (r.i ? 1 : 0) + '|' + (r.c || '');
+const runStyle = r => (r.b ? 1 : 0) + '|' + (r.i ? 1 : 0) + '|' + (r.c || '') + '|' + (r.l ? JSON.stringify(r.l) : '');
 function runsOf(t) { return t.rich || [{ t: t.text || '', b: t.bold ? 1 : 0, i: t.italic ? 1 : 0 }]; }
 function cleanRuns(runs) {
   const out = [];
   for (const r of runs) {
     if (!r.t) continue;
-    const n = { t: r.t }; if (r.b) n.b = 1; if (r.i) n.i = 1; if (r.c) n.c = r.c;
+    const n = { t: r.t }; if (r.b) n.b = 1; if (r.i) n.i = 1; if (r.c) n.c = r.c; if (r.l) n.l = r.l;
     const last = out[out.length - 1];
     if (last && runStyle(last) === runStyle(n)) last.t += n.t; else out.push(n);
   }
@@ -463,7 +481,7 @@ function cleanRuns(runs) {
 function setRuns(t, runs) {
   runs = cleanRuns(runs);
   t.text = runs.map(r => r.t).join('');
-  if (runs.length && runs.every(r => runStyle(r) === runStyle(runs[0]))) {
+  if (runs.length && !runs.some(r => r.l) && runs.every(r => runStyle(r) === runStyle(runs[0]))) {
     t.bold = !!runs[0].b; t.italic = !!runs[0].i; if (runs[0].c) t.color = runs[0].c;
     delete t.rich;
   } else if (runs.length) { t.rich = runs; t.bold = runs.every(r => r.b); t.italic = runs.every(r => r.i); }
@@ -477,12 +495,19 @@ function trimRuns(runs) {
   }
   return runs;
 }
-function fillRich(el, t, runs) {
+const LINK_ICONS = { video: '<svg viewBox="0 0 10 10"><path d="M3 1.6v6.8L8.6 5z" fill="currentColor"/></svg>',
+  web: '<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 2h4v4M8 2 2.6 7.4"/></svg>' };
+function fillRich(el, t, runs, icons) {
   el.textContent = '';
   for (const r of runs) {
     const sp = document.createElement('span');
     sp.textContent = r.t;
     if (r.b) sp.dataset.b = 1; if (r.i) sp.dataset.i = 1; if (r.c) sp.dataset.c = r.c;
+    if (r.l) {
+      sp.dataset.l = JSON.stringify(r.l); sp.className = 'lnk';
+      sp.title = r.l.v ? 'Video: ' + (r.l.n || r.l.v) : r.l.u;
+      if (icons) { const ic = document.createElement('span'); ic.className = 'lk-ico'; ic.innerHTML = LINK_ICONS[r.l.v ? 'video' : 'web']; ic.contentEditable = 'false'; sp.appendChild(ic); }
+    }
     sp.style.fontWeight = r.b ? '700' : '400'; sp.style.fontStyle = r.i ? 'italic' : 'normal';
     sp.style.color = inkCol(r.c || t.color);
     el.appendChild(sp);
@@ -1202,7 +1227,7 @@ function syncObjects() {
   }
   for (const t of pg.texts) {
     const el = document.createElement('div');
-    el.className = 'txt'; if (t.rich) fillRich(el, t, t.rich); else el.textContent = t.text; autoWidth(t);
+    el.className = 'txt'; if (t.rich) fillRich(el, t, t.rich, true); else el.textContent = t.text; autoWidth(t);
     if (editing && editing.t === t) el.style.visibility = 'hidden';
     objLayer.appendChild(el); objEls.set(t.id, el); placeEl('text', t);
   }
@@ -1599,7 +1624,7 @@ function textTools(t) {
     <button data-act="bold" title="Bold" style="font-weight:700;${t.bold ? 'background:#e8eefb' : ''}">B</button>
     <button data-act="italic" title="Italic" style="font-style:italic;font-family:Georgia,serif;${t.italic ? 'background:#e8eefb' : ''}">I</button>
     <button data-act="smaller" title="Smaller text">A−</button><button data-act="bigger" title="Bigger text">A+</button>
-    ${colourButtons(t.color)}<div class="brk"></div>`;
+    ${colourButtons(t.color)}${editing && editing.t && editing.t.id === t.id ? `<button data-act="link" title="Link selected words to a video or web page (Ctrl+K)" style="display:inline-flex;align-items:center;gap:5px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>Link</button>` : ''}<div class="brk"></div>`;
 }
 function renderActionBar() {
   const bar = $('#actionBar');
@@ -1692,6 +1717,7 @@ $('#actionBar').addEventListener('click', e => {
       t.lh = m * sp; t.size = Math.round(t.lh * TEXT_SCALE);
     }
     if (act === 'colour' || act === 'bold' || act === 'italic') return formatEditing(act, b.dataset.c);
+    if (act === 'link') return openLinkPop();
     styleEditor(); updateSelUI();
     return;
   }
@@ -1752,13 +1778,222 @@ function startEdit(t, isNew) {
   ta.addEventListener('keydown', e => {
     if (e.key === 'Escape') { e.preventDefault(); endEdit(); }
     else if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'b' || e.key === 'B' || e.key === 'i' || e.key === 'I')) { e.preventDefault(); formatEditing(e.key.toLowerCase() === 'b' ? 'bold' : 'italic'); }
+    else if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); openLinkPop(); }
     e.stopPropagation();
   });
-  ta.addEventListener('blur', () => setTimeout(() => { const a = document.activeElement; if (editing && editing.ta === ta && a !== ta && !(a && a.closest && a.closest('#actionBar'))) endEdit(); }, 0));
+  ta.addEventListener('blur', () => setTimeout(() => { const a = document.activeElement; if (editing && editing.ta === ta && a !== ta && !linkPick && !(a && a.closest && a.closest('#actionBar, #linkPop, #modalBack'))) endEdit(); }, 0));
   const focusEnd = () => { ta.focus({ preventScroll:true }); setEditSel(editorText().length, editorText().length); };
   focusEnd(); setTimeout(() => { if (document.activeElement !== ta && editing && editing.ta === ta) focusEnd(); }, 0);
   updateSelUI();
 }
+/* ----- Links in text: web pages, and videos kept on this computer -----
+   A video link stores where the file sits inside a folder you've let Slate look in (e.g. "Year 10/titration.mp4"
+   inside "My Drive"), so the same link works on any computer with the same folders. The video itself is never
+   copied into the notebook. Chrome makes each computer allow the folder once. */
+let linkPick = false;
+const vfolders = { list: null };
+async function videoFolders() {
+  if (!vfolders.list) { try { vfolders.list = (await idb.get('vfolders')) || []; } catch (e) { vfolders.list = []; } }
+  return vfolders.list;
+}
+async function addVideoFolder(h) {
+  const list = await videoFolders();
+  for (const x of list) { try { if (await x.handle.isSameEntry(h)) return x; } catch (e) {} }
+  const f = { name: h.name, handle: h }; list.push(f);
+  try { await idb.set('vfolders', list); } catch (e) {}
+  return f;
+}
+function modal(html, buttons) {
+  return new Promise(res => {
+    const back = document.createElement('div'); back.id = 'modalBack';
+    back.innerHTML = `<div class="modal panel" role="dialog" aria-modal="true">${html}<div class="actions"></div></div>`;
+    const act = back.querySelector('.actions');
+    buttons.forEach(([label, val, strong]) => {
+      const b = document.createElement('button'); b.className = 'btn'; b.innerHTML = strong ? `<b>${label}</b>` : label;
+      b.onclick = () => { back.remove(); res(val); }; act.appendChild(b);
+    });
+    back.addEventListener('pointerdown', e => { if (e.target === back) { back.remove(); res(null); } });
+    back.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') { back.remove(); res(null); } });
+    document.body.appendChild(back);
+    act.lastChild.focus();
+  });
+}
+// Ask for the top folder, explaining why the highest one is best. Returns the folder, or null.
+async function askForVideoFolder(reason) {
+  const go = await modal(`
+    <h2>Let Slate find your videos</h2>
+    <p>${reason || 'Slate plays videos straight from your computer, at full quality.'} To do that, Chrome needs you to choose a folder for Slate to look in. You only do this once on each computer.</p>
+    <p class="eg"><b>Choose the highest folder that holds your videos</b>, not the folder a single video is in. For example, choose the whole <b>My Drive</b> folder for Google Drive, or your <b>OneDrive</b> folder. Then every video in every folder inside it will work, on any computer that has the same folders.</p>
+    <p style="font-size:13px;color:var(--muted)">Chrome won't let you pick a whole drive (like G:&#92;), so pick the folder just inside it. Slate can only look at the folder: it can't change or delete anything.</p>`,
+    [['Cancel', false], ['Choose folder', true, true]]);
+  if (!go) return null;
+  try {
+    linkPick = true;
+    const h = await window.showDirectoryPicker({ id: 'slate-videos', mode: 'read' });
+    return await addVideoFolder(h);
+  } catch (e) {
+    if (e.name !== 'AbortError') toast("Chrome wouldn't allow that folder. Try the folder just inside it.");
+    return null;
+  } finally { linkPick = false; }
+}
+async function ensurePermission(h) {
+  try {
+    if ((await h.queryPermission({ mode: 'read' })) === 'granted') return true;
+    return (await h.requestPermission({ mode: 'read' })) === 'granted';
+  } catch (e) { return false; }
+}
+const VIDEO_TYPES = [{ description: 'Videos', accept: { 'video/*': ['.mp4', '.m4v', '.webm', '.mov', '.mkv', '.ogv'] } }];
+// Pick a video and work out where it sits inside one of the allowed folders.
+async function pickVideoLink() {
+  if (!('showDirectoryPicker' in window)) { toast('Video links need Chrome or Edge on a computer'); return null; }
+  let list = await videoFolders();
+  if (!list.length) {
+    const f = await askForVideoFolder(); if (!f) return null;
+    const ok = await modal(`<h2>Folder allowed: ${esc(f.name)}</h2><p>Now choose the video to link to. It can be in any folder inside ${esc(f.name)}.</p>`, [['Cancel', false], ['Choose video', true, true]]);
+    if (!ok) return null;
+    list = await videoFolders();
+  }
+  for (;;) {
+    let fh;
+    try {
+      linkPick = true;
+      [fh] = await window.showOpenFilePicker({ id: 'slate-video', types: VIDEO_TYPES, excludeAcceptAllOption: false, startIn: list[0] && list[0].handle });
+    } catch (e) { return null; } finally { linkPick = false; }
+    for (const f of list) {
+      let path = null; try { path = await f.handle.resolve(fh); } catch (e) {}
+      if (path) return { v: path.join('/'), f: f.name, n: fh.name };
+    }
+    const again = await modal(`<h2>That video is outside your folders</h2>
+      <p><b>${esc(fh.name)}</b> isn't inside ${list.map(f => '<b>' + esc(f.name) + '</b>').join(' or ')}, so Slate wouldn't be able to find it next time.</p>
+      <p class="eg">Allow a higher folder that contains it (for example <b>My Drive</b>), then choose the video again.</p>`,
+      [['Cancel', 0], ['Allow another folder', 1, true]]);
+    if (!again) return null;
+    const f = await askForVideoFolder('That video is in a folder Slate can\'t see yet.'); if (!f) return null;
+    list = await videoFolders();
+    const ok = await modal(`<h2>Folder allowed: ${esc(f.name)}</h2><p>Now choose the video again.</p>`, [['Cancel', false], ['Choose video', true, true]]);
+    if (!ok) return null;
+  }
+}
+function linkAtSel() {
+  const s = editing && (editing.linkSel || getEditSel()); if (!s) return null;
+  const runs = editorRuns();
+  if (s.a === s.b) { const r = styleAt(runs, s.a); return r && r.l ? r.l : null; }
+  const mid = splitRuns(runs, s.a, s.b).filter(r => r.mid);
+  return mid.length && mid.every(r => r.l && JSON.stringify(r.l) === JSON.stringify(mid[0].l)) ? mid[0].l : null;
+}
+// The range of a link around the cursor, so "Remove link" works without selecting it exactly.
+function linkRangeAt(off) {
+  const runs = editorRuns(); let pos = 0;
+  for (const r of runs) { const end = pos + r.t.length; if (r.l && off >= pos && off <= end) return { a: pos, b: end }; pos = end; }
+  return null;
+}
+function openLinkPop() {
+  if (!editing) return;
+  const s = getEditSel() || { a: 0, b: 0 };
+  const cur = linkAtSel();
+  let range = s;
+  if (s.a === s.b) {
+    const lr = linkRangeAt(s.a);
+    if (!lr) { toast('Select the words to turn into a link first'); return; }
+    range = lr;
+  }
+  closePopover();
+  editing.linkSel = range;
+  const pop = document.createElement('div');
+  pop.className = 'popover panel'; pop.id = 'linkPop';
+  pop.innerHTML = `
+    <b style="font-size:14px">${cur ? 'Change link' : 'Link these words'}</b>
+    ${cur ? `<div class="lp-note">Now: ${esc(cur.v ? 'video ' + (cur.n || cur.v) : cur.u)}</div>` : ''}
+    <button class="btn" id="lpVideo" style="display:flex;align-items:center;gap:8px;justify-content:center"><span class="lk-ico" style="font-size:18px">${LINK_ICONS.video}</span><b>Video on this computer…</b></button>
+    <div class="lp-note">or a web address</div>
+    <div class="lp-row"><input type="text" id="lpUrl" placeholder="https://…" value="${cur && cur.u ? esc(cur.u) : ''}"><button class="btn" id="lpAdd">Add</button></div>
+    <div class="actions">${cur ? '<button class="btn danger" id="lpDel">Remove link</button>' : ''}<button class="btn" id="lpCancel">Cancel</button></div>`;
+  document.body.appendChild(pop); popover = pop;
+  const bar = $('#actionBar').getBoundingClientRect();
+  pop.style.left = Math.max(10, Math.min(innerWidth - pop.offsetWidth - 10, bar.left)) + 'px';
+  pop.style.top = Math.min(innerHeight - pop.offsetHeight - 10, bar.bottom + 8) + 'px';
+  const done = () => { closePopover(); if (editing) { editing.linkSel = null; editing.ta.focus({ preventScroll:true }); setEditSel(range.a, range.b); } };
+  pop.querySelector('#lpCancel').onclick = done;
+  pop.querySelector('#lpVideo').onclick = async () => {
+    const l = await pickVideoLink();
+    if (l && editing) { applyLink(range, l); toast('Linked to ' + l.n); }
+    done();
+  };
+  const addUrl = () => {
+    let u = pop.querySelector('#lpUrl').value.trim(); if (!u) return;
+    if (!/^https?:\/\//i.test(u)) u = 'https://' + u;
+    try { new URL(u); } catch (e) { toast("That doesn't look like a web address"); return; }
+    applyLink(range, { u }); done();
+  };
+  pop.querySelector('#lpAdd').onclick = addUrl;
+  pop.querySelector('#lpUrl').addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') addUrl(); if (e.key === 'Escape') done(); });
+  if (cur) pop.querySelector('#lpDel').onclick = () => { applyLink(range, null); done(); };
+}
+function applyLink(range, l) {
+  const t = editing.t;
+  const parts = splitRuns(editorRuns(), range.a, range.b);
+  parts.forEach(r => { if (r.mid) { if (l) r.l = l; else delete r.l; } });
+  const clean = cleanRuns(parts.map(({ mid, ...r }) => r));
+  setRuns(t, clean); fillRich(editing.ta, t, clean);
+  styleEditor(); updateSelUI();
+}
+// Tapping a link's little icon opens it (the pen can still write over the words themselves).
+function linkHitAt(sx, sy) {
+  for (const ic of objLayer.querySelectorAll('.lk-ico')) {
+    const r = ic.getBoundingClientRect(), pad = 8;
+    if (sx >= r.left - pad && sx <= r.right + pad && sy >= r.top - pad && sy <= r.bottom + pad) {
+      try { return JSON.parse(ic.parentElement.dataset.l); } catch (e) { return null; }
+    }
+  }
+  return null;
+}
+async function openLink(l) {
+  if (l.u) { if (/^https?:/i.test(l.u)) window.open(l.u, '_blank', 'noopener'); return; }
+  if (!l.v) return;
+  if (!('showDirectoryPicker' in window)) return toast('Video links need Chrome or Edge on a computer');
+  let list = await videoFolders();
+  const ordered = [...list.filter(f => f.name === l.f), ...list.filter(f => f.name !== l.f)];
+  for (const f of ordered) {
+    if (!(await ensurePermission(f.handle))) continue;
+    try {
+      let d = f.handle; const parts = l.v.split('/');
+      for (const seg of parts.slice(0, -1)) d = await d.getDirectoryHandle(seg);
+      const file = await (await d.getFileHandle(parts[parts.length - 1])).getFile();
+      return playVideo(file, l.n || file.name);
+    } catch (e) { /* not in this folder */ }
+  }
+  if (!list.length) {
+    const f = await askForVideoFolder(`This link plays “${esc(l.n || l.v)}”, which was in your ${esc(l.f || 'video')} folder.`);
+    if (f) { const go = await modal(`<h2>Folder allowed: ${esc(f.name)}</h2>`, [['Cancel', false], ['Play video', true, true]]); if (go) return openLink(l); }
+    return;
+  }
+  const r = await modal(`<h2>Can't find this video</h2>
+    <p>Slate looked for <b>${esc(l.v)}</b> inside ${list.map(f => '<b>' + esc(f.name) + '</b>').join(' and ')}, but it isn't there. It may have been moved or renamed, or this computer may need ${esc(l.f || 'its folder')} allowed.</p>`,
+    [['Cancel', 0], ['Allow another folder', 1], ['Find the video', 2, true]]);
+  if (r === 1) { const f = await askForVideoFolder(); if (f) { const go = await modal(`<h2>Folder allowed: ${esc(f.name)}</h2>`, [['Cancel', false], ['Play video', true, true]]); if (go) openLink(l); } }
+  if (r === 2) {
+    try { const [fh] = await window.showOpenFilePicker({ types: VIDEO_TYPES, excludeAcceptAllOption: false }); playVideo(await fh.getFile(), fh.name); }
+    catch (e) {}
+  }
+}
+function playVideo(file, name) {
+  const back = document.createElement('div'); back.id = 'player';
+  const url = URL.createObjectURL(file);
+  back.innerHTML = `<div class="pl-name"></div><button class="pl-close" aria-label="Close video" title="Close (Esc)">×</button><video controls autoplay playsinline></video>`;
+  back.querySelector('.pl-name').textContent = name;
+  const v = back.querySelector('video'); v.src = url;
+  const close = () => { v.pause(); back.remove(); URL.revokeObjectURL(url); document.removeEventListener('keydown', key, true); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); };
+  const key = e => {
+    if (e.key === 'Escape' && !document.fullscreenElement) { e.preventDefault(); e.stopPropagation(); close(); }
+    else if (e.key === ' ' && e.target !== v) { e.preventDefault(); e.stopPropagation(); v.paused ? v.play() : v.pause(); }
+    else e.stopPropagation();
+  };
+  document.addEventListener('keydown', key, true);
+  back.querySelector('.pl-close').onclick = close;
+  v.addEventListener('error', () => { close(); modal(`<h2>Chrome can't play this video</h2><p><b>${esc(name)}</b> is in a format Chrome doesn't play. MP4 and WebM videos work, and most phone videos. Older formats like AVI or WMV don't.</p>`, [['OK', true, true]]); });
+  document.body.appendChild(back);
+}
+
 // Read the editor back into styled pieces.
 function editorRuns() {
   const { t, ta } = editing, runs = [];
@@ -1767,8 +2002,9 @@ function editorRuns() {
       const el = n.parentElement;
       if (!el || el === ta) runs.push({ t: n.nodeValue, b: t.bold ? 1 : 0, i: t.italic ? 1 : 0 });
       else {
-        const cs = getComputedStyle(el), sp = el.closest('[data-c]');
-        runs.push({ t: n.nodeValue, b: Number(cs.fontWeight) >= 600 ? 1 : 0, i: cs.fontStyle === 'italic' ? 1 : 0, c: sp && ta.contains(sp) ? sp.dataset.c : undefined });
+        const cs = getComputedStyle(el), sp = el.closest('[data-c]'), lk = el.closest('[data-l]');
+        let l; try { l = lk && ta.contains(lk) ? JSON.parse(lk.dataset.l) : undefined; } catch (e) {}
+        runs.push({ t: n.nodeValue, b: Number(cs.fontWeight) >= 600 ? 1 : 0, i: cs.fontStyle === 'italic' ? 1 : 0, c: sp && ta.contains(sp) ? sp.dataset.c : undefined, l });
       }
     } else if (n.nodeName === 'BR') runs.push({ t: '\n' });
     else for (const k of n.childNodes) walk(k);
@@ -1840,7 +2076,7 @@ function typeWithPending(text) {
   let pos = 0, k = 0;
   for (; k < out.length && pos + out[k].t.length <= cur.a; k++) pos += out[k].t.length;
   if (k < out.length && pos < cur.a) { const r = out[k], cut = cur.a - pos; out.splice(k, 1, { ...r, t: r.t.slice(0, cut) }, { ...r, t: r.t.slice(cut) }); k++; }
-  out.splice(k, 0, { t: text, b: p.b, i: p.i, c: p.c });
+  out.splice(k, 0, { t: text, b: p.b, i: p.i, c: p.c });  // never a link
   const clean = cleanRuns(out);
   editing.pending = null;
   setRuns(editing.t, clean); fillRich(editing.ta, editing.t, clean);
@@ -2425,6 +2661,8 @@ live.addEventListener('pointerdown', e => {
   e.preventDefault();
   const rk = (e.pointerType !== 'mouse' || e.button === 0) && !(e.buttons & 32) ? revealHitAt(e.clientX, e.clientY) : null;
   if (rk) { if (editing || cardEdit) endEdit(); toggleReveal(rk); return; }
+  const lk = (e.pointerType !== 'mouse' || e.button === 0) && !(e.buttons & 32) ? linkHitAt(e.clientX, e.clientY) : null;
+  if (lk) { openLink(lk); return; }
   const eff = toolFor(e);
   if (editing || cardEdit) {
     if (editing && editHandleDown(e)) return;
@@ -2632,6 +2870,7 @@ let fingerTap = null;
 function onFingerTap(sx, sy) {
   const rk = revealHitAt(sx, sy);
   if (rk) { if (editing || cardEdit) endEdit(); return toggleReveal(rk); }
+  const lk = linkHitAt(sx, sy); if (lk) return openLink(lk);
   const w = toWorld(sx, sy), now = performance.now();
   const dbl = lastTap && now - lastTap.t < 450 && Math.hypot(sx - lastTap.x, sy - lastTap.y) < 30;
   lastTap = { t: now, x: sx, y: sy };
@@ -3192,7 +3431,7 @@ function showMenu(x, y, items) {
   m.style.left = Math.min(x, innerWidth - m.offsetWidth - 10) + 'px';
   m.style.top = Math.min(y, innerHeight - m.offsetHeight - 10) + 'px';
 }
-const esc = s => s.replace(/[&<>"]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
 function renderSidebar() {
   $('#nbName').textContent = nb.name;
   $('#sectionList').innerHTML = nb.sections.map(s =>
