@@ -1996,12 +1996,12 @@ function parsePages(txt, n) {
   return [...set].sort((x, y) => x - y);
 }
 $('#bookletInput').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) startBooklet(f); });
-async function startBooklet(file) {
+async function startBooklet(file, fromOutside) {
   endEdit();
   if (/\.docx?$/i.test(file.name)) {
     const r = await modal(`<h2>Make a PDF of it first</h2>
       <p>Slate can't read Word files directly, but a PDF of the booklet works perfectly and looks exactly like the Word document.</p>
-      <p class="eg"><b>Quickest, on Windows:</b> get the Slate Word helper (once per computer). Then right-click any Word file → <b>Send to → Slate booklet (PDF)</b>, and the PDF appears next to it.</p>
+      <p class="eg"><b>Quickest, on Windows:</b> get the Slate Word helper (once per computer). Then right-click any Word file → <b>Send to → Slate</b>: it's made into a PDF and Slate asks which page to put it on.</p>
       <p style="font-size:14px">Or in Word: <b>File → Save a Copy</b> → choose <b>PDF</b> → Save. Then insert or drop that PDF here.</p>`, [['OK', 0], ['Get the Word helper', 1, true]]);
     if (r === 1) getWordHelper();
     return;
@@ -2012,9 +2012,16 @@ async function startBooklet(file) {
   busy(null);
   const name = file.name.replace(/\.pdf$/i, '');
   let choice;
-  if (app.bookletAsk === false && app.bookletMode) choice = { mode: app.bookletMode, notes: app.bookletNotes || 'medium', pages: 'all', start: null };
-  else choice = await bookletDialog(name, pdf.numPages);
+  if (app.bookletAsk === false && app.bookletMode && !fromOutside) choice = { mode: app.bookletMode, notes: app.bookletNotes || 'medium', pages: 'all', start: null };
+  else choice = await bookletDialog(name, pdf.numPages, fromOutside);
   if (!choice) return;
+  if (choice.dest) {                                // the booklet goes on another page, or a new one
+    const ts = nb.sections.find(x => x.id === choice.dest.s) || sec;
+    if (choice.dest.p === '__new') {
+      const np = makePage(name, pg.settings); ts.pages.push(np); openPage(ts.id, np.id); markDirty();
+    } else if (!(ts === sec && choice.dest.p === pg.id)) { openPage(ts.id, choice.dest.p); choice.start = null; }
+    if (choice.mode === 'boxes' && choice.dest.p === '__new') choice.start = { row: 0, col: 0 };
+  }
   const nums = parsePages(choice.pages, pdf.numPages);
   if (!nums.length) return toast('No pages chosen');
   let pages;
@@ -2031,15 +2038,15 @@ function getWordHelper() {
   modal(`<h2>Installing the Word helper</h2>
     <p>1. Open the file that just downloaded, <b>Install Slate Word helper</b>. If Chrome asks, choose <b>Keep</b>.</p>
     <p>2. If Windows says “Windows protected your PC”, click <b>More info → Run anyway</b>. It only adds an item to the Send to menu, for you alone.</p>
-    <p class="eg">Then right-click a Word file → <b>Send to → Slate booklet (PDF)</b>. On Windows 11, Send to is under <b>Show more options</b> (or hold Shift as you right-click). The PDF appears next to the Word file: right-click it → <b>Open with → Slate</b>, or drag it in.</p>
-    <p style="font-size:13px;color:var(--muted)">It needs Microsoft Word installed. To remove it, run the same file again. Some school computers block scripts: if so, use File → Save a Copy → PDF in Word instead.</p>`, [['OK', true, true]]);
+    <p class="eg">Then right-click a Word file (or several) → <b>Send to → Slate</b>. On Windows 11, Send to is under <b>Show more options</b> (or hold Shift as you right-click). Word makes a PDF next to the Word file, and Slate opens and asks which page to put the booklet on.</p>
+    <p style="font-size:13px;color:var(--muted)">It needs Microsoft Word, and Slate installed as an app (the Install button in the top bar). To remove it, run the same file again. Some school computers block scripts: if so, use File → Save a Copy → PDF in Word instead.</p>`, [['OK', true, true]]);
 }
 function firstEmptyRow() {
   const d = frameDims(); let r = -1;
   for (const [k, it] of allItems()) { const b = itemBox(k, it); if (b.x1 > 0) r = Math.max(r, Math.floor((b.y1 - 1) / d.py)); }
   return r + 1;
 }
-function bookletDialog(name, n) {
+function bookletDialog(name, n, askWhere) {
   return new Promise(res => {
     const back = document.createElement('div'); back.id = 'modalBack';
     const mode0 = app.bookletMode || 'side', er = firstEmptyRow();
@@ -2052,6 +2059,10 @@ function bookletDialog(name, n) {
           <b>One page per box</b><small>Each page in its own box with working space beside it. Present a page at a time.</small></button>
         <button class="bk-card" data-m="panel"><div class="bk-pic"><i style="left:8px;top:8px;width:66px;height:36px"></i><i style="left:82px;top:8px;width:66px;height:36px"></i><i style="left:8px;top:50px;width:66px;height:36px"></i><i style="left:82px;top:50px;width:66px;height:36px"></i><i style="left:158px;top:0;width:60px;height:92px;border-radius:0;background:#f7f6f3"></i><i class="pg" style="left:170px;top:8px;width:36px;height:50px"></i><i class="pg" style="left:170px;top:64px;width:36px;height:50px"></i></div>
           <b>Booklet panel</b><small>Pages in a panel beside the page. Drag a page, or snip part of one, into a box when you need it.</small></button>
+      </div>
+      <div class="bk-opts" style="${askWhere ? '' : 'display:none'}">
+        <label>Put it in <select id="bkSec" aria-label="Section">${nb.sections.map(x => `<option value="${x.id}"${x === sec ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
+        <label>on <select id="bkPage" aria-label="Page"></select></label>
       </div>
       <div class="bk-opts">
         <label>Pages <input type="text" id="bkPages" value="All (1–${n})" style="width:120px" aria-label="Pages to insert"></label>
@@ -2068,6 +2079,14 @@ function bookletDialog(name, n) {
       back.querySelector('#bkStartL').hidden = mode !== 'boxes';
     };
     back.querySelector('#bkNotes').value = app.bookletNotes || 'medium';
+    const fillPages = () => {
+      const sx = nb.sections.find(x => x.id === back.querySelector('#bkSec').value) || sec;
+      back.querySelector('#bkPage').innerHTML = sx.pages.map(x => `<option value="${x.id}"${x === pg ? ' selected' : ''}>${esc(x.title)}</option>`).join('') + `<option value="__new"${sx !== sec ? '' : ''}>＋ New page “${esc(name)}”</option>`;
+      if (sx !== sec) back.querySelector('#bkPage').value = '__new';
+      const pageStart = () => { const v = back.querySelector('#bkPage').value; back.querySelector('#bkStart').value = v === '__new' ? '1.1' : (v === pg.id ? (er + 1) + '.1' : back.querySelector('#bkStart').value); };
+      back.querySelector('#bkPage').onchange = pageStart; pageStart();
+    };
+    back.querySelector('#bkSec').onchange = fillPages; fillPages();
     back.querySelectorAll('.bk-card').forEach(b => b.onclick = () => { mode = b.dataset.m; sync(); });
     const done = v => { back.remove(); res(v); };
     back.querySelector('[data-x="0"]').onclick = () => done(null);
@@ -2078,7 +2097,8 @@ function bookletDialog(name, n) {
       app.bookletMode = mode; app.bookletNotes = notes;
       if (back.querySelector('#bkRemember').checked) app.bookletAsk = false;
       saveApp();
-      done({ mode, notes, pages: back.querySelector('#bkPages').value, start });
+      done({ mode, notes, pages: back.querySelector('#bkPages').value, start,
+        dest: askWhere ? { s: back.querySelector('#bkSec').value, p: back.querySelector('#bkPage').value } : null });
     };
     back.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') done(null); if (e.key === 'Enter' && e.target.tagName !== 'BUTTON') back.querySelector('[data-x="1"]').click(); });
     sync(); back.querySelector('[data-x="1"]').focus();
@@ -4528,12 +4548,23 @@ let launchFile = null, started = false;
 if ('launchQueue' in window) {
   window.launchQueue.setConsumer(params => {
     if (!params.files || !params.files.length) return;
-    if (started) openLaunchedFile(params.files[0]); else launchFile = params.files[0];
+    if (started) handleLaunched([...params.files]); else launchFile = [...params.files];
   });
 }
-// A notebook double-clicked in File Explorer (or a PDF opened with Slate: it becomes a booklet).
+// Files opened with Slate from File Explorer (or sent by the Word helper): notebooks open, PDFs become booklets,
+// one after another, each asking where it should go.
+let launchChain = Promise.resolve();
+function handleLaunched(list) {
+  const isPdf = h => /\.pdf$/i.test(h.name || '');
+  const book = list.find(h => !isPdf(h));
+  launchChain = launchChain.then(async () => {
+    if (book) await openLaunchedFile(book);
+    for (const h of list.filter(isPdf)) { try { await startBooklet(await h.getFile(), true); } catch (e) { toast('Could not open ' + h.name); } }
+  });
+  return launchChain;
+}
 async function openLaunchedFile(h) {
-  if (/\.pdf$/i.test(h.name || '')) { try { return startBooklet(await h.getFile()); } catch (e) { return toast('Could not open that PDF'); } }
+  if (/\.pdf$/i.test(h.name || '')) return handleLaunched([h]);
   try {
     if (fileHandle && (await fileHandle.isSameEntry(h).catch(() => false))) { toast(nb.name + ' is already open'); return; }
     if (!(await leaveNotebook())) return;
@@ -4581,7 +4612,7 @@ $('#btnInstall').onclick = async () => { if (!installPrompt) return; installProm
     }
   } catch (e) { console.warn('storage unavailable', e); }
   started = true;
-  if (launchFile) { const f = launchFile; launchFile = null; await openLaunchedFile(f); }
+  if (launchFile) { const f = launchFile; launchFile = null; await handleLaunched(f); }
   updateStatus(); requestRender();
 })();
 </script>
