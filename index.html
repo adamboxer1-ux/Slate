@@ -490,8 +490,9 @@ function autoWidth(t, runs) {
     measureCtx.font = `${r.i ? 'italic ' : ''}${r.b ? '700' : '400'} ${t.size}px ${fontCSS(t)}`;
     const parts = r.t.split('\n');
     parts.forEach((seg, k) => { if (k) { m = Math.max(m, cur); cur = 0; } cur += measureCtx.measureText(seg).width; });
+    if (r.l) cur += t.size * 1.35;                      // the play / link button after it
   }
-  m = Math.max(m, cur) + (runs || runsOf(t)).filter(r => r.l).length * t.size * 1.25;
+  m = Math.max(m, cur);
   t.w = Math.max(t.size * 4, Math.min(t.maxW || 1600, Math.ceil(m + t.size * 0.8)));
 }
 /* ----- Mixed formatting inside one text box -----
@@ -539,7 +540,12 @@ function fillRich(el, t, runs, icons) {
     if (r.l) {
       sp.dataset.l = JSON.stringify(r.l); sp.className = 'lnk';
       sp.title = r.l.v ? 'Video: ' + (r.l.n || r.l.v) : r.l.u;
-      if (icons) { const ic = document.createElement('span'); ic.className = 'lk-ico'; ic.innerHTML = LINK_ICONS[r.l.v ? 'video' : 'web']; ic.contentEditable = 'false'; sp.appendChild(ic); }
+      if (icons) {
+        const ic = document.createElement('span'); ic.className = 'lk-ico'; ic.innerHTML = LINK_ICONS[r.l.v ? 'video' : 'web']; ic.contentEditable = 'false';
+        const mm = r.t.match(/^([\s\S]*?)(\S*)$/), glue = document.createElement('span');
+        glue.style.whiteSpace = 'nowrap'; glue.textContent = mm[2];
+        sp.textContent = mm[1]; glue.appendChild(ic); sp.appendChild(glue);
+      }
     }
     sp.style.fontWeight = r.b ? '700' : '400'; sp.style.fontStyle = r.i ? 'italic' : 'normal';
     sp.style.color = inkCol(r.c || t.color);
@@ -2375,7 +2381,7 @@ function linkHitAt(sx, sy) {
   for (const ic of objLayer.querySelectorAll('.lk-ico')) {
     const r = ic.getBoundingClientRect(), pad = 8;
     if (sx >= r.left - pad && sx <= r.right + pad && sy >= r.top - pad && sy <= r.bottom + pad) {
-      try { return JSON.parse(ic.parentElement.dataset.l); } catch (e) { return null; }
+      try { return JSON.parse(ic.closest('[data-l]').dataset.l); } catch (e) { return null; }
     }
   }
   return null;
