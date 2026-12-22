@@ -1762,8 +1762,8 @@ function renderActionBar() {
          <button data-act="delCol" class="danger" title="Remove this box; the rest of this row moves back one">Delete box</button><div class="brk"></div>
 
          <span class="abl">Row ${sel.row + 1}</span>
-         <button data-act="insRowA">⤒ Insert above</button><button data-act="insRowB">Insert below ⤓</button>
-         <button data-act="delRow" class="danger">Delete</button>`;
+         <button data-act="insRowA">⤒ Insert row above</button><button data-act="insRowB">Insert row below ⤓</button>
+         <button data-act="delRow" class="danger">Delete row</button>`;
   } else if (sel && sel.kind === 'multi') {
     const n = sel.items.length, ink = sel.items.filter(r => r.kind === 'stroke').length;
     key = 'multi' + n;
