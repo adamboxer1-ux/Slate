@@ -1288,13 +1288,23 @@ function placeEl(kind, it) {
   else { Object.assign(el.style, { fontSize: it.size + 'px', lineHeight: it.lh + 'px', color: inkCol(it.color), fontFamily: fontCSS(it),
     fontWeight: it.bold ? '700' : '400', fontStyle: it.italic ? 'italic' : 'normal', paddingTop: textShift(it) + 'px' }); }
 }
+// Rebuilds the page's pictures, text, cards and shapes. Picture elements are kept and reused when nothing
+// about them has changed: making a new one makes the browser decode the picture again, which shows as a
+// brief flicker (worst with big booklet pages).
+const imgReuse = new Map();
 function syncObjects() {
+  const keep = new Map();
+  for (const im of pg.images) { const el = objEls.get(im.id); if (el && el.tagName === 'IMG') keep.set(im.id, el); }
   objLayer.textContent = ''; objEls.clear();
   renderTitleCard();
   for (const im of pg.images) {
-    const el = document.createElement('img');
-    el.className = 'im ' + (im.bg ? 'bgimg' : 'fg') + (im.shadow ? ' shadow' : ''); el.draggable = false; el.alt = '';
-    el.src = nb.assets[im.asset] || '';
+    const src = nb.assets[im.asset] || '';
+    let el = keep.get(im.id);
+    if (!el || el.dataset.asset !== im.asset) {
+      el = document.createElement('img'); el.draggable = false; el.alt = ''; el.decoding = 'sync';
+      el.src = src; el.dataset.asset = im.asset;
+    }
+    el.className = 'im ' + (im.bg ? 'bgimg' : 'fg') + (im.shadow ? ' shadow' : '');
     objLayer.appendChild(el); objEls.set(im.id, el); placeEl('image', im);
   }
   for (const sh of (pg.shapes || [])) {
@@ -1322,6 +1332,7 @@ function syncObjects() {
    untouched, and older copies of Slate simply ignore it and show a normal box 1.1. */
 const TITLE_ACCENTS = ['#2563eb', '#6d4bd1', '#0891b2', '#15803d', '#ea580c', '#dc2626', '#db2777', '#1f2328'];
 function titleOf(p = pg) { const t = p && p.settings.titleBox; return t && t.on ? t : null; }
+let titlePicEl = null;
 function renderTitleCard() {
   const tb = titleOf(); if (!tb) return;
   const d = frameDims(), u = d.fw / 1120, dark = TH && TH.name === 'dark';
@@ -1339,8 +1350,9 @@ function renderTitleCard() {
   add('tc-pres', tb.pres, { fontSize: 17 * u + 'px', marginTop: 44 * u + 'px' });
   el.appendChild(tx);
   if (tb.img && nb.assets[tb.img]) {
-    const im = document.createElement('img'); im.className = 'tc-pic'; im.alt = ''; im.draggable = false;
-    im.src = nb.assets[tb.img]; im.style.width = 460 * u + 'px'; el.appendChild(im);
+    let im = titlePicEl;                                   // reuse it, so it doesn't flicker
+    if (!im || im.dataset.asset !== tb.img) { im = document.createElement('img'); im.className = 'tc-pic'; im.alt = ''; im.draggable = false; im.decoding = 'sync'; im.src = nb.assets[tb.img]; im.dataset.asset = tb.img; titlePicEl = im; }
+    im.style.width = 460 * u + 'px'; el.appendChild(im);
   }
   objLayer.appendChild(el); objEls.set('__title', el);
 }
