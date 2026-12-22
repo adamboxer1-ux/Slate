@@ -356,7 +356,7 @@
     <tr><td><kbd>V</kbd></td><td>Select: move/resize text and images, tap a box's border for row/column options</td></tr>
     <tr><td><kbd>T</kbd></td><td>Type with the mouse/keyboard; the pen keeps writing (dashed outline shows its tool). Drag a text box's edge to move it, its corner to resize</td></tr>
     <tr><td>Finger tap</td><td>Selects text, images or a box border; drag a selected item with your finger to move it</td></tr>
-    <tr><td><kbd>E</kbd></td><td>Eraser (or the pen's eraser end / side button)</td></tr>
+    <tr><td><kbd>E</kbd></td><td>Eraser (or the pen's eraser end / side button). Click it again, or press <kbd>E</kbd> again, to switch between rubbing out whole strokes and a brush that rubs out just what it touches</td></tr>
     <tr><td><kbd>H</kbd> or hold <kbd>Space</kbd></td><td>Move the page</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>V</kbd></td><td>Paste an image or text</td></tr>
     <tr><td>Select + drag</td><td>Lasso handwriting, text and images; tap a single stroke to pick it</td></tr>
@@ -443,7 +443,7 @@ const PAGE_DEFAULTS = {
   linesOn:true, linesWhere:'boxes', paper:'lined', lineSpacing:30, lineColor:'auto', marginOn:false, marginColor:'#e05a5a',
   wmOn:false, wmAsset:null, wmCorner:'top-right', wmSize:12, wmOpacity:100,
 };
-const APP_DEFAULTS = { fingerDraws:false, inkTrail:true, sidebar:true, theme:'light', glass:false, brandAccent:'#6d4bd1', brandDesk:'#eeeaf7' };
+const APP_DEFAULTS = { eraseMode:'stroke', eraseSize:12, fingerDraws:false, inkTrail:true, sidebar:true, theme:'light', glass:false, brandAccent:'#6d4bd1', brandDesk:'#eeeaf7' };
 
 /* ----- themes: colours for the desk, cards, paper and the interface ----- */
 function hexToRgb(h) { h = h.replace('#', ''); if (h.length === 3) h = h.split('').map(c => c + c).join(''); const n = parseInt(h, 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
@@ -1099,8 +1099,8 @@ function drawEraserCursor() {
     c.beginPath(); c.arc(k.x, k.y, r, 0, Math.PI * 2); c.globalAlpha = hl ? 0.55 : 1; c.fillStyle = inkCol(pen.color); c.fill(); c.globalAlpha = 1;
     c.beginPath(); c.arc(k.x, k.y, r + 2, 0, Math.PI * 2); c.strokeStyle = 'rgba(0,0,0,.25)'; c.lineWidth = 1; c.stroke();
   } else {
-    R = ERASER_PX + 3;
-    c.beginPath(); c.arc(k.x, k.y, ERASER_PX, 0, Math.PI * 2); c.fillStyle = 'rgba(255,255,255,.35)'; c.fill();
+    const ER = eraserPx(); R = ER + 3;
+    c.beginPath(); c.arc(k.x, k.y, ER, 0, Math.PI * 2); c.fillStyle = 'rgba(255,255,255,.35)'; c.fill();
     c.strokeStyle = TH && TH.darkInk ? '#ddd' : '#555'; c.lineWidth = 1.25; c.stroke();
   }
   cursorDrawn = { x:k.x, y:k.y, R };
@@ -1837,7 +1837,7 @@ function beginAction(e, mode, t = tool) {
   try { live.setPointerCapture(e.pointerId); } catch (err) {}
   active = { id: e.pointerId, pointerType: e.pointerType, mode, sx: e.clientX, sy: e.clientY, cx: cam.x, cy: cam.y, moved:false };
   if (mode === 'pan') live.classList.add('panning');
-  else if (mode === 'erase') { active.erased = []; active.lw = null; eraseAt(e.clientX, e.clientY); }
+  else if (mode === 'erase') { active.erased = []; active.made = new Set(); active.lw = null; eraseAt(e.clientX, e.clientY); }
   else if (mode === 'draw') {
     const pen = nb.pens.find(p => p.id === t.penId) || currentPen(), pr = pen.kind === 'pen' && pen.pressure;
     cur = { kind: pen.kind, color: pen.color, size: pen.size, pr, pts: [], drawn: 0, n: ++strokeCounter, sg: Math.round(1.8 / cam.z * 100) / 100,
@@ -2216,13 +2216,58 @@ function addPoint(ev) {
   if (n && Math.hypot(w.x - pts[n-3], w.y - pts[n-2]) < 0.75 / cam.z) { pts[n-1] = Math.max(pts[n-1], p); return; }
   pts.push(w.x, w.y, p);
 }
+const eraserPx = () => app.eraseMode === 'brush' ? app.eraseSize : ERASER_PX;
+// Brush eraser: rubs out just the ink under it. A stroke it crosses is cut into the pieces either side.
+function eraseBrushAt(samples, r) {
+  let changed = false;
+  for (let i = pg.strokes.length - 1; i >= 0; i--) {
+    const s = pg.strokes[i];
+    if (!samples.some(q => hitStroke(s, q.x, q.y, r))) continue;
+    const pieces = cutStroke(s, samples, r);
+    if (pieces.length === 1 && pieces[0] === s) continue;
+    pg.strokes.splice(i, 1, ...pieces);
+    if (active.made.has(s)) active.made.delete(s); else active.erased.push(s);
+    for (const k of pieces) active.made.add(k);
+    changed = true;
+  }
+  return changed;
+}
+function cutStroke(s, samples, r) {
+  const p = s.pts, rr = r + s.size * 0.5, step = Math.max(0.5, r * 0.35);
+  // fill in long gaps between readings so the cut lands where the eraser actually is
+  const pts = [p[0], p[1], p[2]];
+  for (let i = 3; i < p.length; i += 3) {
+    const d = Math.hypot(p[i] - p[i-3], p[i+1] - p[i-2]), n = Math.ceil(d / step);
+    for (let k = 1; k < n; k++) { const t = k / n; pts.push(p[i-3] + (p[i] - p[i-3]) * t, p[i-2] + (p[i+1] - p[i-2]) * t, p[i-1] + (p[i+2] - p[i-1]) * t); }
+    pts.push(p[i], p[i+1], p[i+2]);
+  }
+  const keep = [], runs = [];
+  for (let i = 0; i < pts.length; i += 3) {
+    const x = pts[i], y = pts[i+1];
+    let hit = false;
+    for (const q of samples) if ((x - q.x) * (x - q.x) + (y - q.y) * (y - q.y) <= rr * rr) { hit = true; break; }
+    if (!hit) keep.push(x, y, pts[i+2]);
+    else if (keep.length) { runs.push(keep.splice(0)); }
+  }
+  if (keep.length) runs.push(keep.splice(0));
+  if (runs.length === 1 && runs[0].length === pts.length) return [s];          // nothing actually removed
+  const out = [];
+  for (const run of runs) {
+    let len = 0; for (let i = 3; i < run.length; i += 3) len += Math.hypot(run[i] - run[i-3], run[i+1] - run[i-2]);
+    if (run.length < 6 && len < s.size * 0.5) continue;                            // tiny crumbs: drop them
+    const k = { ...s, id: uid(), pts: run.map((v, i) => i % 3 === 2 ? Math.round(v * 100) / 100 : Math.round(v * 10) / 10) };
+    delete k._h; out.push(k);
+  }
+  return out;
+}
 function eraseAt(sx, sy) {
-  const r = ERASER_PX / cam.z, w = toWorld(sx, sy), samples = [];
+  const r = eraserPx() / cam.z, w = toWorld(sx, sy), samples = [];
   if (active.lw) {
     const d = Math.hypot(w.x - active.lw.x, w.y - active.lw.y), steps = Math.min(200, Math.ceil(d / (r * 0.5)));
     for (let i = 1; i <= steps; i++) samples.push({ x: active.lw.x + (w.x - active.lw.x) * i / steps, y: active.lw.y + (w.y - active.lw.y) * i / steps });
   } else samples.push(w);
   active.lw = w;
+  if (app.eraseMode === 'brush') { if (eraseBrushAt(samples, r)) { invalidateBounds(); requestRender(false, true); } return; }
   let changed = false;
   for (let i = pg.strokes.length - 1; i >= 0; i--) {
     const s = pg.strokes[i];
@@ -2237,7 +2282,9 @@ function finishAction() {
   if (!a) return;
   if (a.mode === 'pan') springBack();
   if (a.mode === 'erase') {
-    if (a.erased.length) { pushUndo({ type:'erase', strokes:a.erased }); invalidateBounds(); requestRender(); markDirty(); }
+    const made = [...a.made];
+    if (made.length) { pushUndo({ type:'batch', actions:[{ type:'erase', strokes:a.erased }, { type:'add', strokes:made }] }); invalidateBounds(); requestRender(); markDirty(); }
+    else if (a.erased.length) { pushUndo({ type:'erase', strokes:a.erased }); invalidateBounds(); requestRender(); markDirty(); }
   } else if (a.mode === 'draw' && cur) commitStroke();
   else if (a.mode === 'select') selectUp(a);
   else if (a.mode === 'editresize' || a.mode === 'editmove') { if (editing) editing.ta.focus({ preventScroll:true }); }
@@ -2645,6 +2692,7 @@ const ICONS = {
   text: '<path d="M5 6V4h14v2M12 4v16M9 20h6"/>',
   reveal: '<rect x="3" y="3.5" width="18" height="17" rx="3"/><path d="M7 8.5h10"/><path d="M3 12.5h18"/><path d="M7.5 16.5s1.8-1.8 4.5-1.8 4.5 1.8 4.5 1.8"/>',
   eraser: '<path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/>',
+  eraserBrush: '<path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="m5 11 9 9"/><circle cx="18.5" cy="19.5" r="1.6" fill="currentColor" stroke="none"/><circle cx="14.5" cy="20.5" r="1" fill="currentColor" stroke="none"/>',
   calc: '<rect x="5" y="2.5" width="14" height="19" rx="2.5"/><path d="M8.5 6.5h7M8.5 11h.01M12 11h.01M15.5 11h.01M8.5 14.5h.01M12 14.5h.01M15.5 14.5h.01M8.5 18h.01M12 18h.01M15.5 18h.01"/>',
   ruler: '<path d="M3 15.5 15.5 3 21 8.5 8.5 21z"/><path d="M7 12l2 2M10 9l2 2M13 6l2 2"/>',
   image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/>',
@@ -2671,7 +2719,7 @@ function renderToolbar() {
            ${t('hand', 'hand', 'Move the page (H, or hold Space)')}
            ${t('text', 'text', 'Type (T)')}
            <button class="tb" id="tCard" title="Add a reveal card: question with a hidden answer">${icon('reveal')}</button>
-           ${t('eraser', 'eraser', 'Eraser (E)')}<div class="sep"></div>`;
+           ${t('eraser', app.eraseMode === 'brush' ? 'eraserBrush' : 'eraser', (app.eraseMode === 'brush' ? 'Brush eraser' : 'Stroke eraser') + ' (E): click again to switch between stroke and brush')}<div class="sep"></div>`;
   nb.pens.forEach((p, i) => {
     const on = tool.type === 'pen' && tool.penId === p.id;
     const pm = tool.type === 'text' && penTool.type === 'pen' && penTool.penId === p.id;
@@ -2729,6 +2777,7 @@ $('#toolbar').addEventListener('click', e => {
     nb.pens.push(p); markDirty(); setTool({ type:'pen', penId:p.id });
     return openPenEditor(p.id);
   }
+  if (b.dataset.tool === 'eraser' && tool.type === 'eraser') return openEraserOptions();
   if (b.dataset.tool) return setTool({ type: b.dataset.tool });
   if (b.dataset.pen) {
     if (tool.type === 'pen' && tool.penId === b.dataset.pen) return openPenEditor(b.dataset.pen);
@@ -2744,6 +2793,35 @@ $('#toolbar').addEventListener('contextmenu', e => {
 /* ----- pen editor ----- */
 let popover = null;
 function closePopover() { if (popover) { popover.remove(); popover = null; } }
+function openEraserOptions() {
+  closePopover();
+  const anchor = document.querySelector('[data-tool="eraser"]');
+  const r = anchor ? anchor.getBoundingClientRect() : { right: 70, top: 100 };
+  const pop = document.createElement('div');
+  pop.className = 'popover panel';
+  pop.innerHTML = `
+    <div class="seg"><button data-em="stroke">Whole stroke</button><button data-em="brush">Brush</button></div>
+    <div class="row" id="esRow">Size <div class="seg" style="margin-left:auto; flex:1">
+      <button data-es="6">S</button><button data-es="12">M</button><button data-es="24">L</button></div></div>
+    <div class="actions"><button class="btn" id="esDone"><b>Done</b></button></div>`;
+  document.body.appendChild(pop); popover = pop;
+  pop.style.left = (r.right + 10) + 'px';
+  pop.style.top = Math.max(10, Math.min(innerHeight - pop.offsetHeight - 10, r.top - 30)) + 'px';
+  const sync = () => {
+    pop.querySelectorAll('[data-em]').forEach(b => b.classList.toggle('on', b.dataset.em === app.eraseMode));
+    pop.querySelectorAll('[data-es]').forEach(b => b.classList.toggle('on', Number(b.dataset.es) === app.eraseSize));
+    pop.querySelector('#esRow').hidden = app.eraseMode !== 'brush';
+    const t = document.querySelector('[data-tool="eraser"]');
+    if (t) { t.innerHTML = icon(app.eraseMode === 'brush' ? 'eraserBrush' : 'eraser'); t.title = (app.eraseMode === 'brush' ? 'Brush eraser' : 'Stroke eraser') + ' (E): click again to switch between stroke and brush'; }
+  };
+  pop.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.em) { app.eraseMode = b.dataset.em; saveApp(); sync(); }
+    else if (b.dataset.es) { app.eraseSize = Number(b.dataset.es); saveApp(); sync(); }
+    else if (b.id === 'esDone') closePopover();
+  });
+  sync();
+}
 function openPenEditor(id) {
   closePopover();
   const pen = nb.pens.find(p => p.id === id); if (!pen) return;
@@ -3077,7 +3155,7 @@ window.addEventListener('keydown', e => {
   if (k === 'enter' && sel && sel.kind === 'card') { e.preventDefault(); startCardEdit(selItem(), false); return; }
   if (k === 'enter' && sel && sel.kind === 'text') { e.preventDefault(); startEdit(selItem(), false); return; }
   if (/^[1-9]$/.test(k)) { const p = nb.pens[Number(k) - 1]; if (p) setTool({ type:'pen', penId:p.id }); }
-  else if (k === 'e') setTool({ type:'eraser' });
+  else if (k === 'e') { if (tool.type === 'eraser') openEraserOptions(); else setTool({ type:'eraser' }); }
   else if (k === 'h') setTool({ type:'hand' });
   else if (k === 'v') setTool({ type:'select' });
   else if (k === 't') setTool({ type:'text' });
