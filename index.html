@@ -160,6 +160,30 @@
   #modalBack .modal p { margin:0; }
   #modalBack .modal .eg { padding:10px 12px; border-radius:10px; background:var(--on); font-size:14px; }
   #modalBack .modal .actions { display:flex; justify-content:flex-end; gap:8px; margin-top:6px; }
+  #bookletPanel { position:fixed; right:12px; top:66px; bottom:12px; width:300px; z-index:9; display:flex; flex-direction:column; border-radius:14px; overflow:hidden; }
+  #bookletPanel .bp-head { display:flex; align-items:center; gap:6px; padding:10px 10px 8px 14px; border-bottom:1px solid var(--border); }
+  #bookletPanel .bp-head select { flex:1; min-width:0; font:600 14px Poppins, sans-serif; border:0; background:none; color:var(--text); }
+  #bookletPanel .bp-head button { border:1px solid transparent; background:none; border-radius:7px; padding:5px 8px; cursor:pointer; color:var(--text); font:13px Poppins, sans-serif; }
+  #bookletPanel .bp-head button.on { background:var(--accent); color:#fff; }
+  #bookletPanel .bp-hint { font-size:12px; color:var(--muted); padding:6px 14px 0; }
+  #bookletPanel .bp-list { flex:1; overflow-y:auto; padding:12px 0 20px; display:flex; flex-direction:column; align-items:center; gap:14px; touch-action:pan-y; }
+  #bookletPanel .bp-page { position:relative; width:240px; flex:none; background:#fff; box-shadow:0 1px 6px rgba(0,0,0,.18); cursor:grab; touch-action:pan-y; }
+  #bookletPanel.snipping .bp-page { cursor:crosshair; touch-action:none; }
+  #bookletPanel .bp-page img { display:block; width:100%; height:auto; pointer-events:none; user-select:none; }
+  #bookletPanel .bp-page span { position:absolute; right:6px; bottom:4px; font-size:11px; color:#6b7280; background:rgba(255,255,255,.85); padding:0 4px; border-radius:4px; }
+  .bp-snipbox { position:absolute; border:2px dashed var(--accent); background:rgba(37,99,235,.1); pointer-events:none; }
+  .bp-ghost { position:fixed; z-index:80; width:120px; pointer-events:none; opacity:.85; box-shadow:0 8px 24px rgba(0,0,0,.3); transform:translate(-50%,-50%); }
+  #bookletTab { position:fixed; right:0; top:50%; z-index:9; transform:translateY(-50%) rotate(180deg); writing-mode:vertical-rl; padding:14px 7px; border:1px solid var(--border); border-left:0; border-radius:10px 0 0 10px; background:var(--panel-solid); color:var(--text); font:600 13px Poppins, sans-serif; cursor:pointer; box-shadow:0 2px 10px rgba(0,0,0,.12); }
+  #modalBack .modal.wide { width:min(760px, calc(100vw - 40px)); }
+  .bk-cards { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:12px; }
+  .bk-card { text-align:left; font:inherit; color:inherit; background:var(--panel-solid); border:2px solid var(--border); border-radius:14px; padding:12px; display:flex; flex-direction:column; gap:8px; cursor:pointer; }
+  .bk-card.on { border-color:var(--accent); background:var(--on); }
+  .bk-card b { font-size:15px; } .bk-card small { font-size:12.5px; color:var(--muted); line-height:1.4; }
+  .bk-pic { height:92px; border-radius:8px; background:#ece8e1; position:relative; overflow:hidden; }
+  .bk-pic i { position:absolute; background:#fff; border-radius:3px; } .bk-pic i.pg { box-shadow:0 1px 3px rgba(0,0,0,.25); border-radius:1px; }
+  .bk-opts { display:flex; flex-wrap:wrap; gap:10px 22px; font-size:14px; align-items:center; }
+  .bk-opts label { display:flex; align-items:center; gap:8px; }
+  .bk-opts input[type=text], .bk-opts select { font:inherit; padding:6px 9px; border:1px solid var(--border); border-radius:8px; background:var(--field, #fff); color:var(--text); }
   #updateBar { position:fixed; left:50%; bottom:22px; transform:translateX(-50%); z-index:65; display:flex; align-items:center; gap:6px; padding:8px 8px 8px 18px; border-radius:999px; font-size:14px; box-shadow:0 8px 28px rgba(0,0,0,.18); }
   #player { position:fixed; inset:0; z-index:70; background:rgba(0,0,0,.92); display:flex; align-items:center; justify-content:center; }
   #player video { max-width:100%; max-height:100%; width:100%; height:100%; object-fit:contain; background:#000; }
@@ -379,6 +403,7 @@
     <p class="note">Set these to Carousel's colours; the accent tints the lines, box numbers and buttons.</p>
   </div>
   <label class="check"><input type="checkbox" data-app="glass"> Frosted-glass panels</label>
+  <label class="check"><input type="checkbox" data-app="bookletAsk"> Ask how to insert each booklet</label>
   <p class="note">If the pen ever feels laggy on a big screen, try turning frosted glass off.</p>
 
   <h3>Input (this computer)</h3>
@@ -413,6 +438,9 @@
 <input type="file" id="fileInput" accept=".slate,.json,application/json" hidden>
 <input type="file" id="titleImgInput" accept="image/*" hidden>
 <input type="file" id="imageInput" accept="image/*" multiple hidden>
+<input type="file" id="bookletInput" accept=".pdf,.doc,.docx,application/pdf" hidden>
+<div id="bookletPanel" class="panel" hidden></div>
+<button id="bookletTab" hidden title="Show the booklet panel">Booklet</button>
 <input type="file" id="cardImgInput" accept="image/*" hidden>
 <input type="file" id="wmInput" accept="image/*" hidden>
 <div id="toast"></div>
@@ -537,7 +565,7 @@ const PAGE_DEFAULTS = {
   linesOn:true, linesWhere:'boxes', paper:'lined', lineSpacing:30, lineColor:'auto', marginOn:false, marginColor:'#e05a5a',
   wmOn:false, wmAsset:null, wmCorner:'top-right', wmSize:12, wmOpacity:100,
 };
-const APP_DEFAULTS = { eraseMode:'stroke', eraseSize:12, fingerDraws:false, inkTrail:true, sidebar:true, theme:'light', glass:false, brandAccent:'#6d4bd1', brandDesk:'#eeeaf7' };
+const APP_DEFAULTS = { bookletAsk:true, bookletMode:'side', bookletNotes:'medium', bookletPanelOpen:true, eraseMode:'stroke', eraseSize:12, fingerDraws:false, inkTrail:true, sidebar:true, theme:'light', glass:false, brandAccent:'#6d4bd1', brandDesk:'#eeeaf7' };
 
 /* ----- themes: colours for the desk, cards, paper and the interface ----- */
 function hexToRgb(h) { h = h.replace('#', ''); if (h.length === 3) h = h.split('').map(c => c + c).join(''); const n = parseInt(h, 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
@@ -640,7 +668,8 @@ function normaliseNotebook(d) {
   }
   const out = { app:'slate', version:4, name: d.name || 'My notebook',
     pens: Array.isArray(d.pens) && d.pens.length ? d.pens : DEFAULT_PENS.map(p => ({ ...p })),
-    assets: d.assets || {}, sections: [], cur: d.cur || null };
+    assets: d.assets || {}, sections: [], cur: d.cur || null,
+    booklets: Array.isArray(d.booklets) ? d.booklets.filter(b => b && Array.isArray(b.pages)) : [] };
   for (const s of d.sections) {
     const ns = { id: s.id || uid(), name: s.name || 'Section', color: s.color || SECTION_COLORS[0], lastPage: s.lastPage, pages: [] };
     for (const p of (s.pages || [])) {
@@ -1904,6 +1933,274 @@ function startEdit(t, isNew) {
   focusEnd(); setTimeout(() => { if (document.activeElement !== ta && editing && editing.ta === ta) focusEnd(); }, 0);
   updateSelUI();
 }
+/* ----- Booklets: a PDF's pages down the side, one per box, or in a panel to drag from -----
+   The pages are turned into pictures inside Slate (with Mozilla's pdf.js, kept in the app so it works offline).
+   Down-the-side and one-per-box pages are ordinary background pictures on the page, so any copy of Slate can
+   open them. The panel keeps its pages in the notebook too. */
+let pdfjsLib = null;
+const PDFJS_BASE = () => new URL('vendor/pdfjs/', location.href).href;
+async function loadPdfjs() {
+  if (!pdfjsLib) {
+    pdfjsLib = await import(PDFJS_BASE() + 'pdf.min.mjs');
+    pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_BASE() + 'pdf.worker.min.mjs';
+  }
+  return pdfjsLib;
+}
+async function openPdf(file) {
+  const lib = await loadPdfjs(), base = PDFJS_BASE();
+  return lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), standardFontDataUrl: base + 'standard_fonts/', wasmUrl: base + 'wasm/' }).promise;
+}
+function busy(text) {
+  let b = document.getElementById('busyBox');
+  if (!text) { if (b) b.remove(); return; }
+  if (!b) {
+    b = document.createElement('div'); b.id = 'busyBox';
+    b.style.cssText = 'position:fixed;inset:0;z-index:60;background:rgba(15,20,30,.3);display:flex;align-items:center;justify-content:center';
+    b.innerHTML = '<div class="panel" style="padding:18px 26px;border-radius:14px;font-size:15px"><span id="busyText"></span></div>';
+    document.body.appendChild(b);
+  }
+  b.querySelector('#busyText').textContent = text;
+}
+async function renderPdfPages(pdf, nums) {
+  const out = [];
+  for (let k = 0; k < nums.length; k++) {
+    busy(`Preparing page ${k + 1} of ${nums.length}…`);
+    const page = await pdf.getPage(nums[k]);
+    const v1 = page.getViewport({ scale: 1 }), sc = 1754 / Math.max(v1.width, v1.height);
+    const vp = page.getViewport({ scale: sc });
+    const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+    const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+    await page.render({ canvasContext: ctx, canvas: c, viewport: vp }).promise;
+    out.push({ url: c.toDataURL('image/jpeg', 0.85), w: c.width, h: c.height });
+    page.cleanup();
+  }
+  busy(null);
+  return out;
+}
+function parsePages(txt, n) {
+  const t = (txt || '').trim().toLowerCase();
+  if (!t || t.startsWith('all')) return Array.from({ length: n }, (_, i) => i + 1);
+  const set = new Set();
+  for (const part of t.split(/[,;\s]+/)) {
+    const m = part.match(/^(\d+)(?:[-–](\d+))?$/); if (!m) continue;
+    let a = +m[1], b = m[2] ? +m[2] : a; if (a > b) [a, b] = [b, a];
+    for (let i = Math.max(1, a); i <= Math.min(n, b); i++) set.add(i);
+  }
+  return [...set].sort((x, y) => x - y);
+}
+$('#bookletInput').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) startBooklet(f); });
+async function startBooklet(file) {
+  endEdit();
+  if (/\.docx?$/i.test(file.name)) {
+    return modal(`<h2>Save it as a PDF first</h2>
+      <p>Slate can't read Word files directly, but a PDF of the booklet works perfectly and looks exactly like the Word document.</p>
+      <p class="eg">In Word: <b>File → Save a Copy</b> (or Save As) → choose <b>PDF</b> → Save.<br>Then insert or drop that PDF here.</p>`, [['OK', true, true]]);
+  }
+  let pdf;
+  try { busy('Opening ' + file.name + '…'); pdf = await openPdf(file); }
+  catch (e) { busy(null); console.warn(e); return modal(`<h2>Couldn't open that PDF</h2><p>${esc(file.name)} may be damaged or password-protected.</p>`, [['OK', true, true]]); }
+  busy(null);
+  const name = file.name.replace(/\.pdf$/i, '');
+  let choice;
+  if (app.bookletAsk === false && app.bookletMode) choice = { mode: app.bookletMode, notes: app.bookletNotes || 'medium', pages: 'all', start: null };
+  else choice = await bookletDialog(name, pdf.numPages);
+  if (!choice) return;
+  const nums = parsePages(choice.pages, pdf.numPages);
+  if (!nums.length) return toast('No pages chosen');
+  let pages;
+  try { pages = await renderPdfPages(pdf, nums); } catch (e) { busy(null); console.warn(e); return toast('Something went wrong reading the PDF'); }
+  try { if (pdf.loadingTask) pdf.loadingTask.destroy(); else if (pdf.cleanup) pdf.cleanup(); } catch (e) {}
+  if (choice.mode === 'side') insertBookletSide(pages, choice.notes);
+  else if (choice.mode === 'boxes') insertBookletBoxes(pages, choice.start);
+  else addBookletToPanel(name, pages, nums);
+  if (app.bookletAsk === false) toast(`Booklet added (${({ side: 'down the side', boxes: 'one page per box', panel: 'in the booklet panel' })[choice.mode]}). To choose each time: Settings`);
+}
+function firstEmptyRow() {
+  const d = frameDims(); let r = -1;
+  for (const [k, it] of allItems()) { const b = itemBox(k, it); if (b.x1 > 0) r = Math.max(r, Math.floor((b.y1 - 1) / d.py)); }
+  return r + 1;
+}
+function bookletDialog(name, n) {
+  return new Promise(res => {
+    const back = document.createElement('div'); back.id = 'modalBack';
+    const mode0 = app.bookletMode || 'side', er = firstEmptyRow();
+    back.innerHTML = `<div class="modal panel wide" role="dialog" aria-modal="true" aria-label="Insert booklet">
+      <div><h2>Insert booklet</h2><p style="color:var(--muted);font-size:14px">${esc(name)} · ${n} page${n === 1 ? '' : 's'}</p></div>
+      <div class="bk-cards">
+        <button class="bk-card" data-m="side"><div class="bk-pic"><i class="pg" style="left:10px;top:8px;width:34px;height:48px"></i><i class="pg" style="left:10px;top:62px;width:34px;height:48px"></i><i style="left:58px;top:8px;width:70px;height:38px"></i><i style="left:136px;top:8px;width:70px;height:38px"></i><i style="left:58px;top:52px;width:70px;height:38px"></i><i style="left:136px;top:52px;width:70px;height:38px"></i></div>
+          <b>Down the side</b><small>All pages in a column left of the grid, with room to annotate. Like OneNote's printout.</small></button>
+        <button class="bk-card" data-m="boxes"><div class="bk-pic"><i style="left:8px;top:8px;width:96px;height:38px"><i class="pg" style="left:4px;top:3px;width:23px;height:32px"></i></i><i style="left:112px;top:8px;width:96px;height:38px"><i class="pg" style="left:4px;top:3px;width:23px;height:32px"></i></i><i style="left:8px;top:52px;width:96px;height:38px"><i class="pg" style="left:4px;top:3px;width:23px;height:32px"></i></i><i style="left:112px;top:52px;width:96px;height:38px"><i class="pg" style="left:4px;top:3px;width:23px;height:32px"></i></i></div>
+          <b>One page per box</b><small>Each page in its own box with working space beside it. Present a page at a time.</small></button>
+        <button class="bk-card" data-m="panel"><div class="bk-pic"><i style="left:8px;top:8px;width:66px;height:36px"></i><i style="left:82px;top:8px;width:66px;height:36px"></i><i style="left:8px;top:50px;width:66px;height:36px"></i><i style="left:82px;top:50px;width:66px;height:36px"></i><i style="left:158px;top:0;width:60px;height:92px;border-radius:0;background:#f7f6f3"></i><i class="pg" style="left:170px;top:8px;width:36px;height:50px"></i><i class="pg" style="left:170px;top:64px;width:36px;height:50px"></i></div>
+          <b>Booklet panel</b><small>Pages in a panel beside the page. Drag a page, or snip part of one, into a box when you need it.</small></button>
+      </div>
+      <div class="bk-opts">
+        <label>Pages <input type="text" id="bkPages" value="All (1–${n})" style="width:120px" aria-label="Pages to insert"></label>
+        <label id="bkNotesL">Space for notes <select id="bkNotes"><option value="none">None</option><option value="medium">Medium</option><option value="large">Large</option></select></label>
+        <label id="bkStartL">Start at box <input type="text" id="bkStart" value="${er + 1}.1" style="width:64px" aria-label="Start at box"></label>
+        <label><input type="checkbox" id="bkRemember"> Remember my choice</label>
+      </div>
+      <div class="actions"><button class="btn" data-x="0">Cancel</button><button class="btn" data-x="1"><b>Insert</b></button></div></div>`;
+    document.body.appendChild(back);
+    let mode = mode0;
+    const sync = () => {
+      back.querySelectorAll('.bk-card').forEach(b => b.classList.toggle('on', b.dataset.m === mode));
+      back.querySelector('#bkNotesL').hidden = mode !== 'side';
+      back.querySelector('#bkStartL').hidden = mode !== 'boxes';
+    };
+    back.querySelector('#bkNotes').value = app.bookletNotes || 'medium';
+    back.querySelectorAll('.bk-card').forEach(b => b.onclick = () => { mode = b.dataset.m; sync(); });
+    const done = v => { back.remove(); res(v); };
+    back.querySelector('[data-x="0"]').onclick = () => done(null);
+    back.querySelector('[data-x="1"]').onclick = () => {
+      const notes = back.querySelector('#bkNotes').value;
+      const sm = back.querySelector('#bkStart').value.trim().match(/^(\d+)\s*[.,]\s*(\d+)$/);
+      const start = sm ? { row: Math.max(0, +sm[1] - 1), col: Math.max(0, +sm[2] - 1) } : { row: er, col: 0 };
+      app.bookletMode = mode; app.bookletNotes = notes;
+      if (back.querySelector('#bkRemember').checked) app.bookletAsk = false;
+      saveApp();
+      done({ mode, notes, pages: back.querySelector('#bkPages').value, start });
+    };
+    back.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') done(null); if (e.key === 'Enter' && e.target.tagName !== 'BUTTON') back.querySelector('[data-x="1"]').click(); });
+    sync(); back.querySelector('[data-x="1"]').focus();
+  });
+}
+const WHITE_PX = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+function addPageAssets(pages) { return pages.map(p => { const id = uid(); nb.assets[id] = p.url; return { ...p, a: id }; }); }
+function insertBookletSide(pages, notes) {
+  const d = frameDims(), W = Math.round(d.fw * 0.62), gapY = Math.round(W * 0.06);
+  const m = notes === 'none' ? 40 : notes === 'large' ? Math.round(W * 0.5) : Math.round(W * 0.25);
+  let minX = 0;
+  for (const [k, it] of allItems()) { const b = itemBox(k, it); if (b.x0 < minX) minX = b.x0; }
+  const right = minX < 0 ? minX - Math.round(d.gap * 0.6) : -d.gap;
+  const x0 = right - (2 * m + W), top = 0;
+  const ps = addPageAssets(pages), items = [];
+  let y = top + Math.min(m, 80);
+  for (const p of ps) { const h = Math.round(W * p.h / p.w); items.push({ id: uid(), asset: p.a, x: x0 + m, y, w: W, h, bg: true, shadow: true }); y += h + gapY; }
+  if (!nb.assets.__paper) nb.assets.__paper = WHITE_PX;
+  const back = { id: uid(), asset: '__paper', x: x0, y: top, w: 2 * m + W, h: y - gapY + Math.min(m, 80) - top, bg: true, shadow: true };
+  const all = [back, ...items];
+  commit({ type: 'objs', before: all.map(i => ({ kind: 'image', id: i.id, data: null })), after: all.map(i => ({ kind: 'image', id: i.id, data: i })) });
+  fitRect(back.x - 40, back.y - 40, back.x + back.w + d.fw * 0.6, Math.min(back.y + back.h, back.y + d.fh * 1.4) + 40);
+  toast(`${pages.length} page${pages.length === 1 ? '' : 's'} added down the side`);
+}
+function insertBookletBoxes(pages, start) {
+  const d = frameDims(), s = pg.settings, cols = s.cols || 8;
+  start = start || { row: firstEmptyRow(), col: 0 };
+  const pad = Math.round(d.fh * 0.04), ps = addPageAssets(pages), items = [];
+  let lastRow = 0;
+  ps.forEach((p, i) => {
+    const idx = start.col + i, row = start.row + Math.floor(idx / cols), col = idx % cols;
+    let h = d.fh - 2 * pad, w = h * p.w / p.h;
+    if (w > d.fw * 0.6) { w = d.fw * 0.6; h = w * p.h / p.w; }
+    items.push({ id: uid(), asset: p.a, x: col * d.px + pad, y: row * d.py + (d.fh - h) / 2, w: Math.round(w), h: Math.round(h), bg: true, shadow: true });
+    lastRow = row;
+  });
+  const before = { ...s }, after = { ...s, minRows: Math.max(s.minRows, lastRow + 1) };
+  commit({ type: 'batch', actions: [{ type: 'settings', before, after }, { type: 'objs', before: items.map(i => ({ kind: 'image', id: i.id, data: null })), after: items.map(i => ({ kind: 'image', id: i.id, data: i })) }] });
+  const f = items[0]; fitRect(f.x - pad, f.y - pad * 2, f.x - pad + d.fw, f.y - pad * 2 + d.fh);
+  toast(`${pages.length} page${pages.length === 1 ? '' : 's'} added, one per box, from box ${start.row + 1}.${start.col + 1}`);
+}
+/* ----- the booklet panel ----- */
+function addBookletToPanel(name, pages, nums) {
+  nb.booklets = nb.booklets || [];
+  const ps = addPageAssets(pages);
+  const bk = { id: uid(), name, pages: ps.map((p, i) => ({ a: p.a, w: p.w, h: p.h, n: nums[i] })) };
+  nb.booklets.push(bk); nb.panelBooklet = bk.id; app.bookletPanelOpen = true; saveApp();
+  markDirty(); renderBookletPanel();
+  toast('Booklet added to the panel: drag a page into a box');
+}
+let bpSnip = false;
+function renderBookletPanel() {
+  const panel = $('#bookletPanel'), tab = $('#bookletTab');
+  const list = (nb && nb.booklets) || [];
+  if (!list.length) { panel.hidden = true; tab.hidden = true; return; }
+  if (!app.bookletPanelOpen) { panel.hidden = true; tab.hidden = false; return; }
+  tab.hidden = true; panel.hidden = false;
+  let bk = list.find(b => b.id === nb.panelBooklet) || list[list.length - 1];
+  panel.classList.toggle('snipping', bpSnip);
+  panel.innerHTML = `<div class="bp-head">
+      <select aria-label="Booklet">${list.map(b => `<option value="${b.id}"${b.id === bk.id ? ' selected' : ''}>${esc(b.name)}</option>`).join('')}<option value="__remove">Remove this booklet…</option></select>
+      <button id="bpSnip" class="${bpSnip ? 'on' : ''}" title="Snip part of a page: drag a box around it">✂ Snip</button>
+      <button id="bpClose" title="Hide the panel" aria-label="Hide the booklet panel">×</button></div>
+    <div class="bp-hint">${bpSnip ? 'Drag a box around the part you want.' : 'Drag a page onto a box, or use Snip for part of one.'}</div>
+    <div class="bp-list">${bk.pages.map((p, i) => `<div class="bp-page" data-i="${i}"><img alt="Page ${p.n || i + 1}" src="${nb.assets[p.a] || ''}"><span>p.${p.n || i + 1}</span></div>`).join('')}</div>`;
+  panel.querySelector('select').onchange = async e => {
+    if (e.target.value === '__remove') {
+      const ok = await modal(`<h2>Remove “${esc(bk.name)}”?</h2><p>It comes out of the panel. Pages you've already dragged onto the page stay.</p>`, [['Cancel', false], ['Remove', true, true]]);
+      if (ok) { nb.booklets = nb.booklets.filter(b => b !== bk); nb.panelBooklet = null; markDirty(); }
+    } else nb.panelBooklet = e.target.value;
+    renderBookletPanel();
+  };
+  panel.querySelector('#bpSnip').onclick = () => { bpSnip = !bpSnip; renderBookletPanel(); };
+  panel.querySelector('#bpClose').onclick = () => { app.bookletPanelOpen = false; saveApp(); bpSnip = false; renderBookletPanel(); };
+  panel.querySelectorAll('.bp-page').forEach(el => el.addEventListener('pointerdown', e => bpPointerDown(e, el, bk.pages[+el.dataset.i])));
+}
+$('#bookletTab').onclick = () => { app.bookletPanelOpen = true; saveApp(); renderBookletPanel(); };
+function bpPointerDown(e, el, p) {
+  if (e.button > 0) return;
+  const sx = e.clientX, sy = e.clientY;
+  let ghost = null, box = null;
+  if (!bpSnip && e.pointerType === 'touch') { /* a finger scrolls the list; it drags only after holding still */ }
+  const holdStart = performance.now();
+  if (bpSnip) { e.preventDefault(); box = document.createElement('div'); box.className = 'bp-snipbox'; el.appendChild(box); }
+  el.setPointerCapture(e.pointerId);
+  const move = ev => {
+    if (bpSnip) {
+      const r = el.getBoundingClientRect();
+      const x0 = Math.max(0, Math.min(sx, ev.clientX) - r.left), y0 = Math.max(0, Math.min(sy, ev.clientY) - r.top);
+      const x1 = Math.min(r.width, Math.max(sx, ev.clientX) - r.left), y1 = Math.min(r.height, Math.max(sy, ev.clientY) - r.top);
+      Object.assign(box.style, { left: x0 + 'px', top: y0 + 'px', width: (x1 - x0) + 'px', height: (y1 - y0) + 'px' });
+      box.dataset.r = JSON.stringify([x0 / r.width, y0 / r.height, x1 / r.width, y1 / r.height]);
+      return;
+    }
+    const far = Math.hypot(ev.clientX - sx, ev.clientY - sy) > 8;
+    if (!ghost && far) {
+      if (ev.pointerType === 'touch' && performance.now() - holdStart < 250) { cleanup(); return; }   // a quick finger swipe scrolls
+      ghost = document.createElement('img'); ghost.className = 'bp-ghost'; ghost.src = nb.assets[p.a]; document.body.appendChild(ghost);
+    }
+    if (ghost) { ghost.style.left = ev.clientX + 'px'; ghost.style.top = ev.clientY + 'px'; }
+  };
+  const up = ev => {
+    cleanup();
+    if (bpSnip) {
+      const rr = box && box.dataset.r ? JSON.parse(box.dataset.r) : null; if (box) box.remove();
+      if (rr && rr[2] - rr[0] > 0.02 && rr[3] - rr[1] > 0.02) snipPage(p, rr);
+      return;
+    }
+    if (!ghost) return;
+    ghost.remove();
+    const pr = $('#bookletPanel').getBoundingClientRect();
+    if (ev.clientX >= pr.left - 4) return;                    // dropped back on the panel
+    placePageImage(p.a, p.w, p.h, toWorld(ev.clientX, ev.clientY), 1);
+  };
+  const cleanup = () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', cancel); try { el.releasePointerCapture(e.pointerId); } catch (x) {} };
+  const cancel = () => { cleanup(); if (ghost) ghost.remove(); if (box) box.remove(); };
+  el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', cancel);
+}
+// Put a page (or a snipped part, `frac` of the page's height) into the box under `at`, at the size a whole page would fill the box.
+function placePageImage(asset, pw, ph, at, frac) {
+  const d = frameDims(), scale = (d.fh * 0.9) / (ph / frac);
+  let w = pw * scale, h = ph * scale;
+  if (w > d.fw * 0.9) { const k = d.fw * 0.9 / w; w *= k; h *= k; }
+  const im = { id: uid(), asset, x: Math.round(at.x - w / 2), y: Math.round(at.y - h / 2), w: Math.round(w), h: Math.round(h), bg: false, shadow: true };
+  commit({ type: 'objs', before: [{ kind: 'image', id: im.id, data: null }], after: [{ kind: 'image', id: im.id, data: im }] });
+  setTool({ type: 'select' }); setSel({ kind: 'image', id: im.id });
+}
+async function snipPage(p, r) {
+  const img = new Image(); img.src = nb.assets[p.a]; await img.decode();
+  const sx = Math.round(r[0] * img.naturalWidth), sy = Math.round(r[1] * img.naturalHeight);
+  const sw = Math.round((r[2] - r[0]) * img.naturalWidth), sh = Math.round((r[3] - r[1]) * img.naturalHeight);
+  const c = document.createElement('canvas'); c.width = sw; c.height = sh;
+  c.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+  const id = uid(); nb.assets[id] = c.toDataURL('image/jpeg', 0.88);
+  const view = toWorld((innerWidth - 300) / 2 + 40, innerHeight / 2), cell = cellAt(view), d = frameDims();
+  const at = cell ? { x: cell.col * d.px + d.fw / 2, y: cell.row * d.py + d.fh / 2 } : view;
+  placePageImage(id, sw, sh, at, sh / img.naturalHeight);
+  bpSnip = false; renderBookletPanel();
+  toast('Snipped: drag it where you want it');
+}
+
 function showUpdateReady() {
   if (document.getElementById('updateBar')) return;
   const bar = document.createElement('div'); bar.id = 'updateBar'; bar.className = 'panel';
@@ -2450,7 +2747,10 @@ window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth =
 window.addEventListener('dragover', e => e.preventDefault());
 window.addEventListener('drop', e => {
   e.preventDefault(); dragDepth = 0; $('#dropHint').style.display = 'none';
-  const files = [...e.dataTransfer.files].filter(f => f.type.startsWith('image/'));
+  const all = [...e.dataTransfer.files];
+  const book = all.find(f => /\.(pdf|docx?)$/i.test(f.name) || f.type === 'application/pdf');
+  if (book) return startBooklet(book);
+  const files = all.filter(f => f.type.startsWith('image/'));
   if (files.length) insertImages(files, toWorld(e.clientX, e.clientY));
   else if ([...e.dataTransfer.files].some(f => /\.(slate|json)$/i.test(f.name))) toast('Use the notebook menu to open notebooks');
 });
@@ -3374,6 +3674,7 @@ const ICONS = {
   eraserBrush: '<path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="m5 11 9 9"/><circle cx="18.5" cy="19.5" r="1.6" fill="currentColor" stroke="none"/><circle cx="14.5" cy="20.5" r="1" fill="currentColor" stroke="none"/>',
   calc: '<rect x="5" y="2.5" width="14" height="19" rx="2.5"/><path d="M8.5 6.5h7M8.5 11h.01M12 11h.01M15.5 11h.01M8.5 14.5h.01M12 14.5h.01M15.5 14.5h.01M8.5 18h.01M12 18h.01M15.5 18h.01"/>',
   ruler: '<path d="M3 15.5 15.5 3 21 8.5 8.5 21z"/><path d="M7 12l2 2M10 9l2 2M13 6l2 2"/>',
+  booklet: '<path d="M4 4.5A1.5 1.5 0 0 1 5.5 3H11v17H5.5A1.5 1.5 0 0 1 4 18.5z"/><path d="M20 4.5A1.5 1.5 0 0 0 18.5 3H13v17h5.5a1.5 1.5 0 0 0 1.5-1.5z"/><path d="M6.5 7h2.5M6.5 10h2.5M15 7h2.5M15 10h2.5"/>',
   image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   zin: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3M11 8v6M8 11h6"/>',
@@ -3407,7 +3708,8 @@ function renderToolbar() {
   h += `<button class="tb" id="tAddPen" title="Add a pen">${icon('plus')}</button><div class="sep"></div>
         <button class="tb ${calcOpen() ? 'active' : ''}" id="tCalc" title="Calculator (K)">${icon('calc')}</button>
         <button class="tb ${ruler.on ? 'active' : ''}" id="tRuler" title="Ruler (R): two fingers rotate it; tap the angle to type one">${icon('ruler')}</button>
-        <button class="tb" id="tImage" title="Insert image (or paste / drag one in)">${icon('image')}</button><div class="sep"></div>
+        <button class="tb" id="tImage" title="Insert image (or paste / drag one in)">${icon('image')}</button>
+        <button class="tb" id="tBooklet" title="Insert a booklet (PDF)">${icon('booklet')}</button><div class="sep"></div>
         <button class="tb" id="tZin" title="Zoom in (+)">${icon('zin')}</button>
         <button class="tb" id="tZout" title="Zoom out (-)">${icon('zout')}</button>
         <button class="tb" id="tFit" title="Fit everything (F)">${icon('fit')}</button>`;
@@ -3451,6 +3753,7 @@ $('#toolbar').addEventListener('click', e => {
   if (b.id === 'tFit') return fitAll();
   if (b.id === 'tCard') return addRevealCard();
   if (b.id === 'tImage') return $('#imageInput').click();
+  if (b.id === 'tBooklet') return $('#bookletInput').click();
   if (b.id === 'tRuler') return toggleRuler();
   if (b.id === 'tCalc') return toggleCalc();
   if (b.id === 'tAddPen') {
@@ -3925,6 +4228,7 @@ function* serializeSteps(full) {
     }
     secs.push([JSON.stringify({ ...s, pages: undefined }, noH).slice(0, -1) + ',"pages":[', pages]);
   }
+  for (const bk of (theNb.booklets || [])) for (const pgx of bk.pages) used.add(pgx.a);
   const assets = [];
   for (const id of used) {
     const v = theNb.assets[id]; if (!v) continue;
@@ -3969,6 +4273,8 @@ function loadJSON(text) {
   if (penTool.type === 'pen' && !nb.pens.find(p => p.id === penTool.penId)) penTool = { type:'pen', penId: nb.pens[0].id };
   renderToolbar();
   openPage(nb.cur && nb.cur.s, nb.cur && nb.cur.p);
+  nb.panelBooklet = d.panelBooklet || null; bpSnip = false;
+  if (typeof renderBookletPanel === 'function') renderBookletPanel();
 }
 
 function markDirty() {
