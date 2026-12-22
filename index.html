@@ -184,6 +184,13 @@
   .bk-opts { display:flex; flex-wrap:wrap; gap:10px 22px; font-size:14px; align-items:center; }
   .bk-opts label { display:flex; align-items:center; gap:8px; }
   .bk-opts input[type=text], .bk-opts select { font:inherit; padding:6px 9px; border:1px solid var(--border); border-radius:8px; background:var(--field, #fff); color:var(--text); }
+  body.exporting * { transition:none !important; animation:none !important; }
+  .ex-row { display:flex; flex-wrap:wrap; gap:8px; }
+  .ex-row button { flex:1; min-width:140px; text-align:left; font:inherit; color:inherit; background:var(--panel-solid); border:2px solid var(--border); border-radius:12px; padding:10px 12px; cursor:pointer; }
+  .ex-row button.on { border-color:var(--accent); background:var(--on); }
+  .ex-row button small { display:block; font-size:12.5px; color:var(--muted); margin-top:2px; }
+  .ex-ticks { display:flex; flex-wrap:wrap; gap:8px 22px; font-size:14px; }
+  .ex-ticks label { display:flex; align-items:center; gap:7px; }
   #updateBar { position:fixed; left:50%; bottom:22px; transform:translateX(-50%); z-index:65; display:flex; align-items:center; gap:6px; padding:8px 8px 8px 18px; border-radius:999px; font-size:14px; box-shadow:0 8px 28px rgba(0,0,0,.18); }
   #player { position:fixed; inset:0; z-index:70; background:rgba(0,0,0,.92); display:flex; align-items:center; justify-content:center; }
   #player video { max-width:100%; max-height:100%; width:100%; height:100%; object-fit:contain; background:#000; }
@@ -2245,6 +2252,222 @@ async function snipPage(p, r) {
   toast('Snipped: drag it where you want it');
 }
 
+/* ----- Export to PDF -----
+   Each box that has something in it becomes a picture: the paper and lines, then pictures, text, cards and
+   the title screen (captured exactly as shown, with html-to-image), then the ink on top. pdf-lib puts the
+   pictures into a PDF, one box per page or as handouts. Both libraries are kept in the app, so it works offline. */
+function loadScript(src) {
+  return new Promise((res, rej) => { const t = document.createElement('script'); t.src = src; t.onload = res; t.onerror = () => rej(new Error('Could not load ' + src)); document.head.appendChild(t); });
+}
+async function loadExportLibs() {
+  if (!window.PDFLib) await loadScript('vendor/pdf-lib.min.js');
+  if (!window.htmlToImage) await loadScript('vendor/html-to-image.js');
+}
+function exportDialog() {
+  return new Promise(res => {
+    const back = document.createElement('div'); back.id = 'modalBack';
+    const o = { layout: app.exLayout || 'one', scope: 'page', answers: app.exAnswers !== false, booklets: app.exBooklets !== false, lines: app.exLines !== false };
+    back.innerHTML = `<div class="modal panel wide" role="dialog" aria-modal="true" aria-label="Export to PDF">
+      <h2>Export to PDF</h2>
+      <div><b style="font-size:14px">Layout</b><div class="ex-row" style="margin-top:6px">
+        <button data-l="one">One box per page<small>Like slides. Landscape.</small></button>
+        <button data-l="h2">Handouts, 2 per sheet<small>Portrait A4, boxes stacked.</small></button>
+        <button data-l="h4">Handouts, 4 per sheet<small>Landscape A4, 2 × 2.</small></button></div></div>
+      <div><b style="font-size:14px">What to export</b><div class="ex-row" style="margin-top:6px">
+        <button data-s="page">This page<small>${esc(pg.title)}</small></button>
+        <button data-s="section">This section<small>${esc(sec.name)} · ${sec.pages.length} page${sec.pages.length === 1 ? '' : 's'}</small></button>
+        <button data-s="notebook">Whole notebook<small>${esc(nb.name)}</small></button></div></div>
+      <div class="ex-ticks">
+        <label><input type="checkbox" id="exAns"> Show reveal-card answers</label>
+        <label><input type="checkbox" id="exBk"> Include booklet pages (down the side)</label>
+        <label><input type="checkbox" id="exLines"> Ruled lines</label>
+      </div>
+      <p style="font-size:13px;color:var(--muted)">Empty boxes are left out. Pages always come out light, even in the chalkboard theme.</p>
+      <div class="actions"><button class="btn" data-x="0">Cancel</button><button class="btn" data-x="1"><b>Export</b></button></div></div>`;
+    document.body.appendChild(back);
+    const sync = () => {
+      back.querySelectorAll('[data-l]').forEach(b => b.classList.toggle('on', b.dataset.l === o.layout));
+      back.querySelectorAll('[data-s]').forEach(b => b.classList.toggle('on', b.dataset.s === o.scope));
+    };
+    back.querySelectorAll('[data-l]').forEach(b => b.onclick = () => { o.layout = b.dataset.l; sync(); });
+    back.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { o.scope = b.dataset.s; sync(); });
+    back.querySelector('#exAns').checked = o.answers; back.querySelector('#exBk').checked = o.booklets; back.querySelector('#exLines').checked = o.lines;
+    const done = v => { back.remove(); res(v); };
+    back.querySelector('[data-x="0"]').onclick = () => done(null);
+    back.querySelector('[data-x="1"]').onclick = () => {
+      o.answers = back.querySelector('#exAns').checked; o.booklets = back.querySelector('#exBk').checked; o.lines = back.querySelector('#exLines').checked;
+      app.exLayout = o.layout; app.exAnswers = o.answers; app.exBooklets = o.booklets; app.exLines = o.lines; saveApp();
+      done(o);
+    };
+    back.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') done(null); });
+    sync(); back.querySelector('[data-x="1"]').focus();
+  });
+}
+// The boxes on the current page that have something in them, in reading order.
+function filledBoxes() {
+  const d = frameDims(), s = pg.settings, rows = rowCount(), used = new Set();
+  const inGrid = b => b.x1 > 0 && b.y1 > 0;
+  for (const [k, it] of allItems()) {
+    const b = itemBox(k, it); if (!inGrid(b)) continue;
+    const c0 = Math.max(0, Math.floor(b.x0 / d.px)), c1 = Math.min(s.cols - 1, Math.floor((b.x1 - 1) / d.px));
+    const r0 = Math.max(0, Math.floor(b.y0 / d.py)), r1 = Math.min(rows - 1, Math.floor((b.y1 - 1) / d.py));
+    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
+      const x = c * d.px, y = r * d.py;
+      if (b.x1 > x && b.x0 < x + d.fw && b.y1 > y && b.y0 < y + d.fh) used.add(r * 10000 + c);
+    }
+  }
+  if (titleOf()) used.add(0);
+  return [...used].sort((a, b) => a - b).map(v => ({ row: Math.floor(v / 10000), col: v % 10000 }));
+}
+let fontCSS4Export = null;
+async function renderBoxImage(rect, opts, W) {
+  const s = pg.settings, scale = W / (rect.x1 - rect.x0), H = Math.round((rect.y1 - rect.y0) * scale);
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  const saved = cam; cam = { x: rect.x0, y: rect.y0, z: scale };
+  try {
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H);
+    ctx.setTransform(scale, 0, 0, scale, -rect.x0 * scale, -rect.y0 * scale);
+    const v = { x0: rect.x0, y0: rect.y0, x1: rect.x1, y1: rect.y1 };
+    if (opts.lines && rect.box && s.linesOn && s.paper !== 'blank' && s.lineSpacing > 0) {
+      const col = s.lineColor === 'auto' ? TH.line : s.lineColor;
+      drawPaper(ctx, rect.x0, rect.y0, rect.x1 - rect.x0, rect.y1 - rect.y0, s.lineSpacing, col, v, true);
+    }
+    if (rect.box) drawWatermarks(ctx, v);
+    // pictures, text, cards, title screen: captured from the page itself
+    const hits = [...objLayer.children].filter(el => {
+      const L = parseFloat(el.style.left) || 0, T = parseFloat(el.style.top) || 0;
+      return L < rect.x1 && T < rect.y1 && L + el.offsetWidth > rect.x0 && T + el.offsetHeight > rect.y0;
+    });
+    if (hits.length) {
+      const keep = new Set(hits);
+      const layer = await htmlToImage.toCanvas(objLayer, {
+        width: rect.x1 - rect.x0, height: rect.y1 - rect.y0, pixelRatio: scale, skipAutoScale: true, fontEmbedCSS: fontCSS4Export,
+        style: { transform: `translate(${-rect.x0}px, ${-rect.y0}px)`, transformOrigin: '0 0', width: (rect.x1) + 'px', height: (rect.y1) + 'px' },
+        filter: n => n.parentElement !== objLayer || keep.has(n),
+      });
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(layer, 0, 0, W, H);
+      ctx.setTransform(scale, 0, 0, scale, -rect.x0 * scale, -rect.y0 * scale);
+    }
+    // ink on top
+    const vis = b => !(b.x1 < v.x0 || b.x0 > v.x1 || b.y1 < v.y0 || b.y0 > v.y1);
+    ctx.globalAlpha = hlA();
+    for (const st of pg.strokes) if (st.kind === 'highlighter' && vis(geom(st).bbox)) drawStroke(ctx, st);
+    ctx.globalAlpha = 1;
+    for (const st of pg.strokes) if (st.kind !== 'highlighter' && vis(geom(st).bbox)) drawStroke(ctx, st);
+  } finally { cam = saved; }
+  return c;
+}
+async function exportPdfFlow() {
+  endEdit(); closePopover();
+  const o = await exportDialog(); if (!o) return;
+  busy('Getting ready…');
+  try { await loadExportLibs(); } catch (e) { busy(null); return toast("Export isn't available offline until Slate has been opened online once"); }
+  const pages = o.scope === 'page' ? [[sec, pg]] : o.scope === 'section' ? sec.pages.map(p => [sec, p]) : nb.sections.flatMap(sx => sx.pages.map(p => [sx, p]));
+  const startSec = sec, startPg = pg, startCam = { ...cam }, oldTheme = app.theme;
+  const revealedBefore = new Map();
+  document.body.classList.add('exporting');
+  let pdfBytes = null, count = 0;
+  try {
+    if (TH.name === 'dark') { app.theme = 'light'; applyTheme(); }
+    const { PDFDocument, rgb, StandardFonts } = PDFLib;
+    const doc = await PDFDocument.create();
+    doc.setTitle(o.scope === 'page' ? pg.title : nb.name); doc.setCreator('Slate');
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const A4 = [841.89, 595.28];                   // landscape, points
+    const shots = [];                             // { page title, canvas, kind }
+    for (let i = 0; i < pages.length; i++) {
+      const [sx, p] = pages[i];
+      if (pg !== p) openPage(sx.id, p.id);
+      for (const k of pg.cards) { if (!revealedBefore.has(k)) revealedBefore.set(k, !!k.revealed); const el = objEls.get(k.id); if (el) el.classList.toggle('revealed', o.answers); }
+      await new Promise(r => setTimeout(r, 60));
+      if (!fontCSS4Export) fontCSS4Export = await htmlToImage.getFontEmbedCSS(objLayer).catch(() => '');
+      const d = frameDims(), boxes = filledBoxes();
+      for (let b = 0; b < boxes.length; b++) {
+        busy(`Page “${p.title}”: box ${b + 1} of ${boxes.length}…`);
+        const bx = boxes[b], x0 = bx.col * d.px, y0 = bx.row * d.py;
+        const cv = await renderBoxImage({ x0, y0, x1: x0 + d.fw, y1: y0 + d.fh, box: true }, o, o.layout === 'one' ? 2000 : 1400);
+        shots.push({ title: p.title, cv, kind: 'box', first: b === 0 });
+      }
+      if (o.booklets) {
+        const side = pg.images.filter(im => im.bg && im.asset !== '__paper' && im.x + im.w <= 0).sort((a, b) => a.x - b.x || a.y - b.y);
+        for (const im of side) {
+          busy(`Page “${p.title}”: booklet pages…`);
+          const img = new Image(); img.src = nb.assets[im.asset]; await img.decode().catch(() => {});
+          const cv = await renderBoxImage({ x0: im.x, y0: im.y, x1: im.x + im.w, y1: im.y + im.h, box: false }, o, Math.min(1600, img.naturalWidth || 1240));
+          shots.push({ title: p.title, cv, kind: 'booklet' });
+        }
+      }
+    }
+    count = shots.length;
+    if (!count) { busy(null); return modal('<h2>Nothing to export</h2><p>The boxes on ' + (pages.length > 1 ? 'these pages' : 'this page') + ' are empty.</p>', [['OK', true, true]]); }
+    busy('Making the PDF…');
+    const jpg = async cv => doc.embedJpg(await (await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.9))).arrayBuffer());
+    const fit = (iw, ih, bw, bh) => { const k = Math.min(bw / iw, bh / ih); return [iw * k, ih * k]; };
+    const boxesOnly = shots.filter(x => x.kind === 'box'), bookletShots = shots.filter(x => x.kind === 'booklet');
+    if (o.layout === 'one') {
+      for (const sh of boxesOnly) {
+        const page = doc.addPage(A4), m = 18, [w, h] = fit(sh.cv.width, sh.cv.height, A4[0] - 2 * m, A4[1] - 2 * m);
+        page.drawImage(await jpg(sh.cv), { x: (A4[0] - w) / 2, y: (A4[1] - h) / 2, width: w, height: h });
+      }
+    } else {
+      // 2 per sheet: portrait, stacked; 4 per sheet: landscape, 2 × 2 (the boxes come out bigger that way)
+      const per = o.layout === 'h2' ? 2 : 4, P = per === 2 ? [A4[1], A4[0]] : A4, m = 36, gap = 18, head = 22;
+      for (let i = 0; i < boxesOnly.length; i += per) {
+        const page = doc.addPage(P), group = boxesOnly.slice(i, i + per);
+        page.drawText(group[0].title, { x: m, y: P[1] - m + 4, size: 11, font, color: rgb(0.35, 0.38, 0.42) });
+        const cols = per === 2 ? 1 : 2, rowsN = 2;
+        const cw = (P[0] - 2 * m - (cols - 1) * gap) / cols, ch = (P[1] - 2 * m - head - (rowsN - 1) * gap) / rowsN;
+        for (let j = 0; j < group.length; j++) {
+          const cx = m + (j % cols) * (cw + gap), cy = P[1] - m - head - (Math.floor(j / cols) + 1) * ch - Math.floor(j / cols) * gap;
+          const [w, h] = fit(group[j].cv.width, group[j].cv.height, cw, ch);
+          page.drawImage(await jpg(group[j].cv), { x: cx + (cw - w) / 2, y: cy + (ch - h), width: w, height: h });
+          page.drawRectangle({ x: cx + (cw - w) / 2, y: cy + (ch - h), width: w, height: h, borderColor: rgb(0.85, 0.86, 0.88), borderWidth: 0.6 });
+        }
+      }
+    }
+    for (const sh of bookletShots) {            // booklet pages at the end, portrait, full page
+      const P = [A4[1], A4[0]], m = 18, [w, h] = fit(sh.cv.width, sh.cv.height, P[0] - 2 * m, P[1] - 2 * m);
+      const page = doc.addPage(P); page.drawImage(await jpg(sh.cv), { x: (P[0] - w) / 2, y: (P[1] - h) / 2, width: w, height: h });
+    }
+    // web links can't work as pictures, so list them at the end
+    const links = [];
+    for (const [sx, p] of pages) for (const t of p.texts) for (const r of (t.rich || [])) if (r.l && r.l.u) links.push([p.title, r.t, r.l.u]);
+    if (links.length) {
+      const page = doc.addPage(A4); let y = A4[1] - 50;
+      page.drawText('Links', { x: 50, y, size: 18, font }); y -= 30;
+      for (const [pt, label, u] of links) {
+        if (y < 50) break;
+        const line = (pages.length > 1 ? pt + ' · ' : '') + label.replace(/\s+/g, ' ').slice(0, 60) + ':  ' + u;
+        page.drawText(line.replace(/[^\x20-\x7e£€–—‘’“”…]/g, ''), { x: 50, y, size: 11, font, color: rgb(0.15, 0.39, 0.92) }); y -= 20;
+      }
+    }
+    pdfBytes = await doc.save();
+  } catch (e) {
+    console.warn(e); busy(null); toast('Export went wrong: ' + (e.message || e));
+  } finally {
+    for (const [k, was] of revealedBefore) k.revealed = was;
+    if (pg !== startPg) openPage(startSec.id, startPg.id);
+    for (const k of pg.cards) { const el = objEls.get(k.id); if (el) el.classList.toggle('revealed', !!k.revealed); }
+    if (app.theme !== oldTheme) { app.theme = oldTheme; applyTheme(); }
+    document.body.classList.remove('exporting');
+    cam = startCam; requestRender();
+  }
+  if (!pdfBytes) return;
+  busy(null);
+  const name = (o.scope === 'page' ? pg.title : o.scope === 'section' ? sec.name : nb.name).replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Slate';
+  const blob = new Blob([pdfBytes], { type: 'application/pdf' });
+  if (window.showSaveFilePicker) {
+    try {
+      const h = await window.showSaveFilePicker({ suggestedName: name + '.pdf', types: [{ description: 'PDF', accept: { 'application/pdf': ['.pdf'] } }] });
+      const w = await h.createWritable(); await w.write(blob); await w.close();
+      toast(`Saved ${h.name} (${count} page${count === 1 ? '' : 's'})`); return;
+    } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name + '.pdf'; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
 function showUpdateReady() {
   if (document.getElementById('updateBar')) return;
   const bar = document.createElement('div'); bar.id = 'updateBar'; bar.className = 'panel';
@@ -4064,6 +4287,7 @@ $('#nbBtn').onclick = async e => {
     { text:'New notebook…', fn: newNotebookFlow },
     { text:'Open notebook…', fn: openFile },
     ...(hasFS ? [{ text:'Save a copy as…', fn: saveAs }] : [{ text:'Download notebook', fn: download }]),
+    { text:'Export to PDF…', fn: () => exportPdfFlow() },
     ...(others.length ? ['-', { label:'Recent' }, ...others.slice(0, 8).map(x => ({ text: x.name + '  (' + x.handle.name + ')', fn: () => openRecent(x.handle) }))] : []),
   ]);
 };
@@ -4171,6 +4395,7 @@ window.addEventListener('keydown', e => {
     if (k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
     else if (k === 'y') { e.preventDefault(); redo(); }
     else if (k === 's') { e.preventDefault(); e.shiftKey ? saveAs() : save(); }
+    else if (k === 'p') { e.preventDefault(); exportPdfFlow(); }
     else if (k === 'o') { e.preventDefault(); openFile(); }
     else if (k === 'c') { if (copySelection()) e.preventDefault(); }
     else if (k === 'x') { if (copySelection()) { e.preventDefault(); deleteSelection(); } }
