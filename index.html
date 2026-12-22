@@ -2111,7 +2111,7 @@ function insertBookletBoxes(pages, start) {
 function addBookletToPanel(name, pages, nums) {
   nb.booklets = nb.booklets || [];
   const ps = addPageAssets(pages);
-  const bk = { id: uid(), name, pages: ps.map((p, i) => ({ a: p.a, w: p.w, h: p.h, n: nums[i] })) };
+  const bk = { id: uid(), name, page: pg.id, pages: ps.map((p, i) => ({ a: p.a, w: p.w, h: p.h, n: nums[i] })) };
   nb.booklets.push(bk); nb.panelBooklet = bk.id; app.bookletPanelOpen = true; saveApp();
   markDirty(); renderBookletPanel();
   toast('Booklet added to the panel: drag a page into a box');
@@ -2119,7 +2119,8 @@ function addBookletToPanel(name, pages, nums) {
 let bpSnip = false;
 function renderBookletPanel() {
   const panel = $('#bookletPanel'), tab = $('#bookletTab');
-  const list = (nb && nb.booklets) || [];
+  // a booklet belongs to the page it was added on (older ones, from before this, show everywhere)
+  const list = ((nb && nb.booklets) || []).filter(b => !b.page || (pg && b.page === pg.id));
   if (!list.length) { panel.hidden = true; tab.hidden = true; return; }
   if (!app.bookletPanelOpen) { panel.hidden = true; tab.hidden = false; return; }
   tab.hidden = true; panel.hidden = false;
@@ -3927,6 +3928,7 @@ function openPage(sid, pid) {
   if (pg.view && isFinite(pg.view.z)) { cam = { ...pg.view }; requestRender(); } else fitFirstFrame();
   lastRows = rowCount();
   if (!$('#settings').hidden) openSettings();
+  bpSnip = false; if (typeof renderBookletPanel === 'function' && nb.booklets) renderBookletPanel();
 }
 function move(arr, item, d) { const i = arr.indexOf(item), j = i + d; if (j < 0 || j >= arr.length) return; arr.splice(i, 1); arr.splice(j, 0, item); }
 
@@ -4237,6 +4239,8 @@ function* serializeSteps(full) {
     }
     secs.push([JSON.stringify({ ...s, pages: undefined }, noH).slice(0, -1) + ',"pages":[', pages]);
   }
+  const pageIds = new Set(theNb.sections.flatMap(s => s.pages.map(p => p.id)));
+  if (theNb.booklets) theNb.booklets = theNb.booklets.filter(bk => !bk.page || pageIds.has(bk.page));
   for (const bk of (theNb.booklets || [])) for (const pgx of bk.pages) used.add(pgx.a);
   const assets = [];
   for (const id of used) {
