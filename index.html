@@ -4209,6 +4209,7 @@ $('#pageList').addEventListener('click', e => {
     return showMenu(r.right, r.top, [
       { text:'Rename', fn: () => renamePage(p) },
       { text:'Duplicate', fn: () => duplicatePage(p) },
+      { text:'Export to PDF…', fn: () => { if (p !== pg) openPage(sec.id, p.id); exportPdfFlow(); } },
       ...((p.cards || []).length ? [{ text:'Hide all answers', fn: () => { if (p === pg) setAllReveals(false); else { p.cards.forEach(k => k.revealed = false); markDirty(); toast('All answers hidden'); } } },
                                     { text:'Show all answers', fn: () => { if (p === pg) setAllReveals(true); else { p.cards.forEach(k => k.revealed = true); markDirty(); toast('All answers shown'); } } }] : []),
       { text:'Move up', fn: () => { move(sec.pages, p, -1); renderSidebar(); markDirty(); } },
@@ -4281,7 +4282,6 @@ $('#nbBtn').onclick = async e => {
     { text:'New notebook…', fn: newNotebookFlow },
     { text:'Open notebook…', fn: openFile },
     ...(hasFS ? [{ text:'Save a copy as…', fn: saveAs }] : [{ text:'Download notebook', fn: download }]),
-    { text:'Export to PDF…', fn: () => exportPdfFlow() },
     ...(others.length ? ['-', { label:'Recent' }, ...others.slice(0, 8).map(x => ({ text: x.name + '  (' + x.handle.name + ')', fn: () => openRecent(x.handle) }))] : []),
   ]);
 };
