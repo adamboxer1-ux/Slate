@@ -145,9 +145,9 @@
 
   .popover { position:fixed; z-index:30; width:260px; padding:12px; display:flex; flex-direction:column; gap:10px; }
   .lnk { text-decoration:underline; text-decoration-thickness:.07em; text-underline-offset:.15em; }
-  .lk-ico { display:inline-flex; align-items:center; justify-content:center; width:1.05em; height:1.05em; margin:0 .08em 0 .22em; border-radius:50%;
-    background:var(--accent); color:#fff; vertical-align:-.12em; text-decoration:none; }
-  .lk-ico svg { width:.52em; height:.52em; }
+  .lk-ico { display:inline-block; position:relative; width:1em; height:1em; margin:0 .08em 0 .22em; border-radius:50%;
+    background:var(--accent); color:#fff; vertical-align:-.15em; text-decoration:none; }
+  .lk-ico svg { position:absolute; left:50%; top:50%; width:.5em; height:.5em; transform:translate(-50%, -50%); }
   #linkPop { width:300px; }
   #linkPop input { font:inherit; font-size:14px; padding:7px 9px; border:1px solid var(--border); border-radius:8px; min-width:0; flex:1; background:var(--field, #fff); color:var(--text); }
   #linkPop .lp-row { display:flex; gap:6px; }
