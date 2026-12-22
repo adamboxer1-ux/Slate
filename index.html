@@ -411,7 +411,7 @@
   </div>
   <label class="check"><input type="checkbox" data-app="glass"> Frosted-glass panels</label>
   <label class="check"><input type="checkbox" data-app="bookletAsk"> Ask how to insert each booklet</label>
-  <button class="btn" id="getWordHelper" type="button" style="align-self:flex-start">Get the Word → PDF helper (Windows)</button>
+  <button class="btn" id="getWordHelper" type="button" style="align-self:flex-start">Get the Word &amp; PowerPoint helper (Windows)</button>
   <p class="note">If the pen ever feels laggy on a big screen, try turning frosted glass off.</p>
 
   <h3>Input (this computer)</h3>
@@ -446,7 +446,7 @@
 <input type="file" id="fileInput" accept=".slate,.json,application/json" hidden>
 <input type="file" id="titleImgInput" accept="image/*" hidden>
 <input type="file" id="imageInput" accept="image/*" multiple hidden>
-<input type="file" id="bookletInput" accept=".pdf,.doc,.docx,application/pdf" hidden>
+<input type="file" id="bookletInput" accept=".pdf,.doc,.docx,.ppt,.pptx,application/pdf" hidden>
 <div id="bookletPanel" class="panel" hidden></div>
 <button id="bookletTab" hidden title="Show the booklet panel">Booklet</button>
 <input type="file" id="cardImgInput" accept="image/*" hidden>
@@ -1980,7 +1980,7 @@ async function renderPdfPages(pdf, nums) {
   for (let k = 0; k < nums.length; k++) {
     busy(`Preparing page ${k + 1} of ${nums.length}…`);
     const page = await pdf.getPage(nums[k]);
-    const v1 = page.getViewport({ scale: 1 }), sc = 1754 / Math.max(v1.width, v1.height);
+    const v1 = page.getViewport({ scale: 1 }), sc = (v1.width > v1.height * 1.2 ? 2000 : 1754) / Math.max(v1.width, v1.height);
     const vp = page.getViewport({ scale: sc });
     const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
     const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
@@ -2005,11 +2005,12 @@ function parsePages(txt, n) {
 $('#bookletInput').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) startBooklet(f); });
 async function startBooklet(file, fromOutside) {
   endEdit();
-  if (/\.docx?$/i.test(file.name)) {
+  if (/\.(docx?|pptx?|ppsx?)$/i.test(file.name)) {
+    const ppt = /\.pp/i.test(file.name), what = ppt ? 'PowerPoint' : 'Word';
     const r = await modal(`<h2>Make a PDF of it first</h2>
-      <p>Slate can't read Word files directly, but a PDF of the booklet works perfectly and looks exactly like the Word document.</p>
-      <p class="eg"><b>Quickest, on Windows:</b> get the Slate Word helper (once per computer). Then right-click any Word file → <b>Open with → Slate</b>: it's made into a PDF and Slate asks which page to put it on.</p>
-      <p style="font-size:14px">Or in Word: <b>File → Save a Copy</b> → choose <b>PDF</b> → Save. Then insert or drop that PDF here.</p>`, [['OK', 0], ['Get the Word helper', 1, true]]);
+      <p>Slate can't read ${what} files directly, but a PDF works perfectly and looks exactly like the ${ppt ? 'slides' : 'Word document'}.</p>
+      <p class="eg"><b>Quickest, on Windows:</b> get the Slate helper (once per computer). Then right-click any Word file or PowerPoint deck → <b>Open with → Slate</b>: it's made into a PDF and Slate asks which page to put it on.</p>
+      <p style="font-size:14px">Or in ${what}: <b>File → Save a Copy</b> → choose <b>PDF</b> → Save. Then insert or drop that PDF here.</p>`, [['OK', 0], ['Get the helper', 1, true]]);
     if (r === 1) getWordHelper();
     return;
   }
@@ -2020,7 +2021,10 @@ async function startBooklet(file, fromOutside) {
   const name = file.name.replace(/\.pdf$/i, '');
   let choice;
   if (app.bookletAsk === false && app.bookletMode && !fromOutside) choice = { mode: app.bookletMode, notes: app.bookletNotes || 'medium', pages: 'all', start: null };
-  else choice = await bookletDialog(name, pdf.numPages, fromOutside);
+  else {
+    const p1 = await pdf.getPage(1), v1 = p1.getViewport({ scale: 1 }), ar = v1.width / v1.height;
+    choice = await bookletDialog(name, pdf.numPages, fromOutside, ar > 1.2 ? 'slides' : null);
+  }
   if (!choice) return;
   if (choice.dest) {                                // the booklet goes on another page, or a new one
     const ts = nb.sections.find(x => x.id === choice.dest.s) || sec;
@@ -2040,30 +2044,30 @@ async function startBooklet(file, fromOutside) {
   if (app.bookletAsk === false) toast(`Booklet added (${({ side: 'down the side', boxes: 'one page per box', panel: 'in the booklet panel' })[choice.mode]}). To choose each time: Settings`);
 }
 function getWordHelper() {
-  const a = document.createElement('a'); a.href = 'helper/Install-Slate-Word-helper.cmd'; a.download = 'Install Slate Word helper.cmd';
+  const a = document.createElement('a'); a.href = 'helper/Install-Slate-Word-helper.cmd'; a.download = 'Install Slate helper.cmd';
   document.body.appendChild(a); a.click(); a.remove();
-  modal(`<h2>Installing the Word helper</h2>
-    <p>1. Open the file that just downloaded, <b>Install Slate Word helper</b>. If Chrome asks, choose <b>Keep</b>.</p>
+  modal(`<h2>Installing the Slate helper</h2>
+    <p>1. Open the file that just downloaded, <b>Install Slate helper</b>. If Chrome asks, choose <b>Keep</b>.</p>
     <p>2. If Windows says “Windows protected your PC”, click <b>More info → Run anyway</b>, then <b>Install</b> in the Slate window. It only adds Slate to your right-click menu, for you alone.</p>
-    <p class="eg">Then right-click a Word file → <b>Open with → Slate</b>. For several files at once, select them → <b>Send to → Slate</b> (on Windows 11 that's under Show more options). Word makes a PDF next to each file, and Slate opens and asks which page to put the booklet on.</p>
-    <p style="font-size:13px;color:var(--muted)">It needs Microsoft Word, and Slate installed as an app (the Install button in the top bar). To remove it, run the same file again. Some school computers block scripts: if so, use File → Save a Copy → PDF in Word instead.</p>`, [['OK', true, true]]);
+    <p class="eg">Then right-click a Word file or PowerPoint deck → <b>Open with → Slate</b>. For several files at once, select them → <b>Send to → Slate</b> (on Windows 11 that's under Show more options). Word makes a PDF next to each file, and Slate opens and asks which page to put the booklet on.</p>
+    <p style="font-size:13px;color:var(--muted)">It needs Microsoft Word (or PowerPoint, for decks), and Slate installed as an app (the Install button in the top bar). To remove it, run the same file again. Some school computers block scripts: if so, use File → Save a Copy → PDF in Word instead.</p>`, [['OK', true, true]]);
 }
 function firstEmptyRow() {
   const d = frameDims(); let r = -1;
   for (const [k, it] of allItems()) { const b = itemBox(k, it); if (b.x1 > 0) r = Math.max(r, Math.floor((b.y1 - 1) / d.py)); }
   return r + 1;
 }
-function bookletDialog(name, n, askWhere) {
+function bookletDialog(name, n, askWhere, kind) {
   return new Promise(res => {
     const back = document.createElement('div'); back.id = 'modalBack';
-    const mode0 = app.bookletMode || 'side', er = firstEmptyRow();
+    const slides = kind === 'slides', mode0 = slides ? 'boxes' : (app.bookletMode || 'side'), er = firstEmptyRow();
     back.innerHTML = `<div class="modal panel wide" role="dialog" aria-modal="true" aria-label="Insert booklet">
-      <div><h2>Insert booklet</h2><p style="color:var(--muted);font-size:14px">${esc(name)} · ${n} page${n === 1 ? '' : 's'}</p></div>
+      <div><h2>Insert ${slides ? 'slides' : 'booklet'}</h2><p style="color:var(--muted);font-size:14px">${esc(name)} · ${n} ${slides ? 'slide' : 'page'}${n === 1 ? '' : 's'}</p></div>
       <div class="bk-cards">
         <button class="bk-card" data-m="side"><div class="bk-pic"><i class="pg" style="left:10px;top:8px;width:34px;height:48px"></i><i class="pg" style="left:10px;top:62px;width:34px;height:48px"></i><i style="left:58px;top:8px;width:70px;height:38px"></i><i style="left:136px;top:8px;width:70px;height:38px"></i><i style="left:58px;top:52px;width:70px;height:38px"></i><i style="left:136px;top:52px;width:70px;height:38px"></i></div>
           <b>Down the side</b><small>All pages in a column left of the grid, with room to annotate. Like OneNote's printout.</small></button>
         <button class="bk-card" data-m="boxes"><div class="bk-pic"><i style="left:8px;top:8px;width:96px;height:38px"><i class="pg" style="left:4px;top:3px;width:23px;height:32px"></i></i><i style="left:112px;top:8px;width:96px;height:38px"><i class="pg" style="left:4px;top:3px;width:23px;height:32px"></i></i><i style="left:8px;top:52px;width:96px;height:38px"><i class="pg" style="left:4px;top:3px;width:23px;height:32px"></i></i><i style="left:112px;top:52px;width:96px;height:38px"><i class="pg" style="left:4px;top:3px;width:23px;height:32px"></i></i></div>
-          <b>One page per box</b><small>Each page in its own box with working space beside it. Present a page at a time.</small></button>
+          <b>One ${slides ? 'slide' : 'page'} per box</b><small>${slides ? 'Each slide fills a box, so you teach through the deck box by box and write straight on it.' : 'Each page in its own box with working space beside it. Present a page at a time.'}</small></button>
         <button class="bk-card" data-m="panel"><div class="bk-pic"><i style="left:8px;top:8px;width:66px;height:36px"></i><i style="left:82px;top:8px;width:66px;height:36px"></i><i style="left:8px;top:50px;width:66px;height:36px"></i><i style="left:82px;top:50px;width:66px;height:36px"></i><i style="left:158px;top:0;width:60px;height:92px;border-radius:0;background:#f7f6f3"></i><i class="pg" style="left:170px;top:8px;width:36px;height:50px"></i><i class="pg" style="left:170px;top:64px;width:36px;height:50px"></i></div>
           <b>Booklet panel</b><small>Pages in a panel beside the page. Drag a page, or snip part of one, into a box when you need it.</small></button>
       </div>
@@ -2101,7 +2105,7 @@ function bookletDialog(name, n, askWhere) {
       const notes = back.querySelector('#bkNotes').value;
       const sm = back.querySelector('#bkStart').value.trim().match(/^(\d+)\s*[.,]\s*(\d+)$/);
       const start = sm ? { row: Math.max(0, +sm[1] - 1), col: Math.max(0, +sm[2] - 1) } : { row: er, col: 0 };
-      app.bookletMode = mode; app.bookletNotes = notes;
+      if (!slides) app.bookletMode = mode; app.bookletNotes = notes;
       if (back.querySelector('#bkRemember').checked) app.bookletAsk = false;
       saveApp();
       done({ mode, notes, pages: back.querySelector('#bkPages').value, start,
@@ -2137,15 +2141,20 @@ function insertBookletBoxes(pages, start) {
   let lastRow = 0;
   ps.forEach((p, i) => {
     const idx = start.col + i, row = start.row + Math.floor(idx / cols), col = idx % cols;
-    let h = d.fh - 2 * pad, w = h * p.w / p.h;
-    if (w > d.fw * 0.6) { w = d.fw * 0.6; h = w * p.h / p.w; }
-    items.push({ id: uid(), asset: p.a, x: col * d.px + pad, y: row * d.py + (d.fh - h) / 2, w: Math.round(w), h: Math.round(h), bg: true, shadow: true });
+    if (p.w > p.h * 1.2) {                        // a slide: fill the box edge to edge
+      const k = Math.min(d.fw / p.w, d.fh / p.h), w = p.w * k, h = p.h * k;
+      items.push({ id: uid(), asset: p.a, x: Math.round(col * d.px + (d.fw - w) / 2), y: Math.round(row * d.py + (d.fh - h) / 2), w: Math.round(w), h: Math.round(h), bg: true, shadow: false });
+    } else {
+      let h = d.fh - 2 * pad, w = h * p.w / p.h;
+      if (w > d.fw * 0.6) { w = d.fw * 0.6; h = w * p.h / p.w; }
+      items.push({ id: uid(), asset: p.a, x: col * d.px + pad, y: row * d.py + (d.fh - h) / 2, w: Math.round(w), h: Math.round(h), bg: true, shadow: true });
+    }
     lastRow = row;
   });
   const before = { ...s }, after = { ...s, minRows: Math.max(s.minRows, lastRow + 1) };
   commit({ type: 'batch', actions: [{ type: 'settings', before, after }, { type: 'objs', before: items.map(i => ({ kind: 'image', id: i.id, data: null })), after: items.map(i => ({ kind: 'image', id: i.id, data: i })) }] });
   const f = items[0]; fitRect(f.x - pad, f.y - pad * 2, f.x - pad + d.fw, f.y - pad * 2 + d.fh);
-  toast(`${pages.length} page${pages.length === 1 ? '' : 's'} added, one per box, from box ${start.row + 1}.${start.col + 1}`);
+  toast(`${pages.length} ${pages[0].w > pages[0].h * 1.2 ? 'slide' : 'page'}${pages.length === 1 ? '' : 's'} added, one per box, from box ${start.row + 1}.${start.col + 1}`);
 }
 /* ----- the booklet panel ----- */
 function addBookletToPanel(name, pages, nums) {
@@ -3009,7 +3018,7 @@ window.addEventListener('dragover', e => e.preventDefault());
 window.addEventListener('drop', e => {
   e.preventDefault(); dragDepth = 0; $('#dropHint').style.display = 'none';
   const all = [...e.dataTransfer.files];
-  const book = all.find(f => /\.(pdf|docx?)$/i.test(f.name) || f.type === 'application/pdf');
+  const book = all.find(f => /\.(pdf|docx?|pptx?|ppsx?)$/i.test(f.name) || f.type === 'application/pdf');
   if (book) return startBooklet(book);
   const files = all.filter(f => f.type.startsWith('image/'));
   if (files.length) insertImages(files, toWorld(e.clientX, e.clientY));

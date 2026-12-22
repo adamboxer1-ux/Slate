@@ -1,9 +1,9 @@
 @echo off
 rem ============================================================
-rem  Slate Word helper. Puts Word files straight into Slate:
-rem    right-click a Word file > Open with > Slate
+rem  Slate helper. Puts Word files and PowerPoint decks straight into Slate:
+rem    right-click a Word file or deck > Open with > Slate
 rem    or select several > Send to > Slate
-rem  Word makes a PDF next to each file and Slate opens it.
+rem  Word or PowerPoint makes a PDF next to each file and Slate opens it.
 rem  For this user only. Run this file again to remove it.
 rem ============================================================
 set "SLATEDIR=%APPDATA%\Slate"
@@ -37,6 +37,8 @@ $OldSend = Join-Path $env:APPDATA 'Microsoft\Windows\SendTo\Slate booklet (PDF).
 $ProgId  = 'Slate.WordBooklet'
 $Classes = 'HKCU:\Software\Classes'
 $WordExt = @('.doc', '.docx', '.docm', '.dot', '.dotx', '.rtf', '.odt')
+$PptExt  = @('.ppt', '.pptx', '.pptm', '.pps', '.ppsx', '.odp')
+$AllExt  = $WordExt + $PptExt
 $Accent  = [Drawing.Color]::FromArgb(37, 99, 235)
 $Font    = New-Object Drawing.Font('Segoe UI', 10)
 $Bold    = New-Object Drawing.Font('Segoe UI Semibold', 13)
@@ -93,7 +95,7 @@ function Install-Helper {
   New-ItemProperty -Path "$Classes\$ProgId\Application" -Name 'ApplicationDescription' -Value 'Put this Word file into Slate as a booklet' -Force | Out-Null
   Ensure-Key "$Classes\$ProgId\DefaultIcon"
   Set-Item -Path "$Classes\$ProgId\DefaultIcon" -Value ((Join-Path $env:WINDIR 'System32\imageres.dll') + ',-102')
-  foreach ($e in $WordExt) {
+  foreach ($e in $AllExt) {
     Ensure-Key "$Classes\$e\OpenWithProgids"
     New-ItemProperty -Path "$Classes\$e\OpenWithProgids" -Name $ProgId -Value '' -PropertyType String -Force | Out-Null
   }
@@ -101,24 +103,24 @@ function Install-Helper {
   $s.TargetPath = $PS
   $s.Arguments = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $Me + '"'
   $s.IconLocation = (Join-Path $env:WINDIR 'System32\imageres.dll') + ',-102'
-  $s.Description = 'Put Word files into Slate as booklets'
+  $s.Description = 'Put Word files and PowerPoint decks into Slate'
   $s.Save()
 }
 function Uninstall-Helper {
   Remove-Item -LiteralPath $SendTo, $OldSend -ErrorAction SilentlyContinue
-  foreach ($e in $WordExt) { Remove-ItemProperty -Path "$Classes\$e\OpenWithProgids" -Name $ProgId -ErrorAction SilentlyContinue }
+  foreach ($e in $AllExt) { Remove-ItemProperty -Path "$Classes\$e\OpenWithProgids" -Name $ProgId -ErrorAction SilentlyContinue }
   Remove-Item -Path "$Classes\$ProgId" -Recurse -ErrorAction SilentlyContinue
 }
 if ($Setup) {
   $installed = Test-Installed
-  $f = New-Window 'Slate Word helper' 520 300
-  Add-Label $f 'Slate Word helper' 24 18 470 30 $Bold | Out-Null
+  $f = New-Window 'Slate helper' 520 300
+  Add-Label $f 'Slate helper: Word and PowerPoint' 24 18 470 30 $Bold | Out-Null
   $body = Add-Label $f '' 24 58 470 170 $null
   if ($installed) {
     $body.Text = "The helper is already installed.`n`nReinstall it to update it, or uninstall it to remove the Slate items from your right-click menu. Your Word files and PDFs are never touched."
     $b1 = Add-Button $f 'Reinstall' 380 246 $true; $b2 = Add-Button $f 'Uninstall' 250 246 $false; $b3 = Add-Button $f 'Close' 120 246 $false
   } else {
-    $body.Text = "Puts Word files straight into Slate as booklets.`n`nAfter installing, right-click a Word file and choose Open with > Slate. For several at once, select them and choose Send to > Slate.`n`nWord makes a PDF next to each file, then Slate opens and asks which page to put it on. It's for you only, and nothing else on this computer changes."
+    $body.Text = "Puts Word files and PowerPoint decks straight into Slate.`n`nAfter installing, right-click one and choose Open with > Slate. For several at once, select them and choose Send to > Slate.`n`nWord or PowerPoint makes a PDF next to each file, then Slate opens and asks which page to put it on. It's for you only, and nothing else on this computer changes."
     $b1 = Add-Button $f 'Install' 380 246 $true; $b3 = Add-Button $f 'Cancel' 250 246 $false; $b2 = $null
   }
   $script:choice = ''
@@ -130,7 +132,7 @@ if ($Setup) {
   try {
     if ($script:choice -eq 'install') {
       Install-Helper
-      Show-Message 'Installed' "Right-click a Word file > Open with > Slate.`nFor several files: select them > Send to > Slate.`n`nSlate needs to be installed as an app (the Install button in Slate's top bar)."
+      Show-Message 'Installed' "Right-click a Word file or PowerPoint deck > Open with > Slate.`nFor several files: select them > Send to > Slate.`n`nSlate needs to be installed as an app (the Install button in Slate's top bar)."
     } elseif ($script:choice -eq 'uninstall') {
       Uninstall-Helper
       Show-Message 'Removed' 'The Slate items are gone from your right-click menu. Your Word files and PDFs are untouched.'
@@ -146,10 +148,10 @@ $files = @(); $skipped = @()
 foreach ($a in $Paths) {
   if (-not $a) { continue }
   if (Test-Path -LiteralPath $a -PathType Container) { $skipped += "$([IO.Path]::GetFileName($a)) (a folder)"; continue }
-  if ($WordExt -contains [IO.Path]::GetExtension($a).ToLower()) { $files += $a }
-  elseif (Test-Path -LiteralPath $a) { $skipped += "$([IO.Path]::GetFileName($a)) (not a Word file)" }
+  if ($AllExt -contains [IO.Path]::GetExtension($a).ToLower()) { $files += $a }
+  elseif (Test-Path -LiteralPath $a) { $skipped += "$([IO.Path]::GetFileName($a)) (not a Word or PowerPoint file)" }
 }
-if ($files.Count -eq 0) { Show-Message 'Send to Slate' ("No Word files were chosen.`n" + ($skipped -join "`n")); exit }
+if ($files.Count -eq 0) { Show-Message 'Send to Slate' ("No Word or PowerPoint files were chosen.`n" + ($skipped -join "`n")); exit }
 
 function Get-FreeName([string]$base) {
   $p = "$base.pdf"; $n = 2
@@ -177,29 +179,43 @@ $bar.Location = New-Object Drawing.Point(24, 86); $bar.Size = New-Object Drawing
 $bar.Maximum = $files.Count * 2 + 1; $win.Controls.Add($bar)
 $script:made = @(); $script:failed = @()
 $win.Add_Shown({
-  $word = $null
+  $word = $null; $pp = $null; $ppWasOpen = $false
   try {
-    try { $word = New-Object -ComObject Word.Application }
-    catch { $script:failed += 'Microsoft Word could not be started. Is Word installed on this computer?'; $win.Close(); return }
-    $word.Visible = $false; $word.DisplayAlerts = 0
     $i = 0
     foreach ($f in $files) {
       $i++; $name = [IO.Path]::GetFileName($f)
       $status.Text = "Making a PDF of $name" + $(if ($files.Count -gt 1) { "  ($i of $($files.Count))" } else { '' })
       $bar.Value = [Math]::Min($bar.Maximum, $i * 2 - 1); [Windows.Forms.Application]::DoEvents()
-      $doc = $null
+      $doc = $null; $isPpt = $PptExt -contains [IO.Path]::GetExtension($f).ToLower()
       try {
         $full = (Resolve-Path -LiteralPath $f).ProviderPath
         $out = Get-FreeName (Join-Path ([IO.Path]::GetDirectoryName($full)) ([IO.Path]::GetFileNameWithoutExtension($full)))
-        $doc = $word.Documents.Open($full, $false, $true, $false, 'slate-no-password')
-        $doc.ExportAsFixedFormat($out, 17)
+        if ($isPpt) {
+          if (-not $pp) {
+            try { $pp = New-Object -ComObject PowerPoint.Application }
+            catch { $script:failed += "$name (PowerPoint could not be started. Is it installed on this computer?)"; continue }
+            $ppWasOpen = $pp.Presentations.Count -gt 0     # PowerPoint was already open: leave it open afterwards
+          }
+          # Open(FileName, ReadOnly, Untitled, WithWindow): read-only, without showing a window
+          $doc = $pp.Presentations.Open($full, -1, 0, 0)
+          $doc.SaveAs($out, 32)                             # 32 = PDF
+        } else {
+          if (-not $word) {
+            try { $word = New-Object -ComObject Word.Application }
+            catch { $script:failed += "$name (Word could not be started. Is it installed on this computer?)"; continue }
+            $word.Visible = $false; $word.DisplayAlerts = 0
+          }
+          $doc = $word.Documents.Open($full, $false, $true, $false, 'slate-no-password')
+          $doc.ExportAsFixedFormat($out, 17)                # 17 = PDF
+        }
         $script:made += $out
       } catch { $script:failed += "$name (it may be password-protected, open elsewhere, or still downloading)" }
-      finally { if ($doc) { try { $doc.Close(0) } catch {}; [void][Runtime.InteropServices.Marshal]::ReleaseComObject($doc) } }
+      finally { if ($doc) { try { if ($isPpt) { $doc.Close() } else { $doc.Close(0) } } catch {}; [void][Runtime.InteropServices.Marshal]::ReleaseComObject($doc) } }
       $bar.Value = [Math]::Min($bar.Maximum, $i * 2); [Windows.Forms.Application]::DoEvents()
     }
   } finally {
     if ($word) { try { $word.Quit(0) } catch {}; [void][Runtime.InteropServices.Marshal]::ReleaseComObject($word) }
+    if ($pp) { try { if (-not $ppWasOpen -and $pp.Presentations.Count -eq 0) { $pp.Quit() } } catch {}; [void][Runtime.InteropServices.Marshal]::ReleaseComObject($pp) }
   }
   if ($script:made.Count) {
     $app = Find-Slate
