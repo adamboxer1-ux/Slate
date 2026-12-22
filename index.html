@@ -2648,7 +2648,7 @@ function shapeDown(e, t) {
   const sh = { id: uid(), x: w.x, y: w.y, w: 0, h: 0, ...shapeStyle() };
   if (kind === 'triangle' || kind === 'rtriangle') { sh.type = 'poly'; sh.pts = kind === 'triangle' ? TRI : RTRI; } else sh.type = kind;
   if (SHAPE_OPEN.includes(sh.type)) delete sh.fill;
-  if (sh.type === 'axes' || sh.type === 'axes4') Object.assign(sh, { grid: true, ticks: true, nx: 10, ny: 10 });   // a ready-made graph
+  if (sh.type === 'axes' || sh.type === 'axes4') Object.assign(sh, { grid: true, ticks: false, nx: 10, ny: 10 });   // a ready-made graph: the grid does the job of tick marks
   const el = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); el.setAttribute('class', 'shp');
   objLayer.appendChild(el); objEls.set(sh.id, el);
   active.shape = sh; active.w0 = w; active.kind0 = kind;
