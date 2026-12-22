@@ -423,6 +423,8 @@
   <label class="check"><input type="checkbox" data-app="fingerDraws"> Finger draws</label>
   <p class="note">Off: fingers only move and zoom (best with a pen). On: one finger draws, two fingers move.</p>
   <label class="check"><input type="checkbox" data-app="inkTrail"> Chrome fast-ink preview</label>
+  <label class="check"><input type="checkbox" data-app="lowLatency"> Low-latency pen</label>
+  <p class="note">Ink appears a fraction sooner, but on some screens the whole window flashes now and then. Restart Slate after changing it.</p>
   <p class="note">Huion: turn on <b>Windows Ink</b> in the Huion driver, or Slate can't read pen pressure. Press <kbd>D</kbd> for pen diagnostics.</p>
 
   <h3>Shortcuts</h3>
@@ -584,7 +586,7 @@ const PAGE_DEFAULTS = {
   linesOn:true, linesWhere:'boxes', paper:'lined', lineSpacing:30, lineColor:'auto', marginOn:false, marginColor:'#e05a5a',
   wmOn:false, wmAsset:null, wmCorner:'top-right', wmSize:12, wmOpacity:100,
 };
-const APP_DEFAULTS = { bookletAsk:true, bookletMode:'side', bookletNotes:'medium', bookletPanelOpen:true, eraseMode:'stroke', eraseSize:12, fingerDraws:false, inkTrail:true, sidebar:true, theme:'light', glass:false, brandAccent:'#6d4bd1', brandDesk:'#eeeaf7' };
+const APP_DEFAULTS = { bookletAsk:true, bookletMode:'side', bookletNotes:'medium', bookletPanelOpen:true, eraseMode:'stroke', eraseSize:12, fingerDraws:false, inkTrail:true, lowLatency:false, sidebar:true, theme:'light', glass:false, brandAccent:'#6d4bd1', brandDesk:'#eeeaf7' };
 
 /* ----- themes: colours for the desk, cards, paper and the interface ----- */
 function hexToRgb(h) { h = h.replace('#', ''); if (h.length === 3) h = h.split('').map(c => c + c).join(''); const n = parseInt(h, 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
@@ -620,7 +622,10 @@ const $ = s => document.querySelector(s);
 const bg = $('#bg'), ink = $('#ink'), live = $('#live'), tip = $('#liveTip'), objLayer = $('#objLayer'), editLayer = $('#editLayer'), uiLayer = $('#uiLayer');
 const bgCtx = bg.getContext('2d', { alpha:false });
 const inkCtx = ink.getContext('2d');
-const liveCtx = live.getContext('2d', { desynchronized:true }) || live.getContext('2d');
+// "Low-latency" canvases draw straight to the screen, a frame sooner, but on some Windows graphics set-ups
+// they make the whole window flash now and then. So they're off unless switched on in Settings.
+const LOW_LATENCY = (() => { try { return !!JSON.parse(localStorage.getItem('slate.app') || '{}').lowLatency; } catch (e) { return false; } })();
+const liveCtx = (LOW_LATENCY && live.getContext('2d', { desynchronized:true })) || live.getContext('2d');
 const DPR = () => window.devicePixelRatio || 1;
 
 let app = { ...APP_DEFAULTS };
@@ -1192,7 +1197,7 @@ function drawLive() {
 // The newest few readings can still shift slightly as the next ones arrive (they're steadied using readings
 // on both sides), so they're drawn on their own layer and redrawn each frame. Once settled, they move onto
 // the live layer for good. What you see while writing is exactly the finished line.
-const tipCtx = tip.getContext('2d', { desynchronized:true }) || tip.getContext('2d');
+const tipCtx = (LOW_LATENCY && tip.getContext('2d', { desynchronized:true })) || tip.getContext('2d');
 let tipBox = null;
 function settledIndex(c) {
   const p = c.pts, n = p.length / 3, need = c.sg * 7.6;
@@ -4652,7 +4657,8 @@ function openSettings() {
 }
 $('#settings').addEventListener('input', e => {
   const el = e.target;
-  if (el.dataset.app) { app[el.dataset.app] = el.type === 'checkbox' ? el.checked : el.value; saveApp(); applyTheme(); $('#brandRows').hidden = app.theme !== 'brand'; return; }
+  if (el.dataset.app) { app[el.dataset.app] = el.type === 'checkbox' ? el.checked : el.value; saveApp(); applyTheme();
+    if (el.dataset.app === 'lowLatency') toast('Close and reopen Slate for this to take effect'); $('#brandRows').hidden = app.theme !== 'brand'; return; }
   const k = el.dataset.k; if (!k) return;
   let v;
   if (el.type === 'checkbox') v = el.checked;
@@ -5072,6 +5078,7 @@ const hud = {
       `draw time   ${this.drawMs.toFixed(2)} ms\n` +
       `screen      ${innerWidth}×${innerHeight} @ ${DPR()}x  → ${live.width}×${live.height}px\n` +
       `fast ink    ${inkPresenter ? (app.inkTrail ? 'on' : 'off (setting)') : 'not available'}\n` +
+      `low latency ${LOW_LATENCY ? 'on' : 'off'}\n` +
       `page        ${pg.strokes.length} strokes, ${pg.texts.length} texts, ${pg.images.length} images`;
   },
 };
