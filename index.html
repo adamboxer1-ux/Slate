@@ -2001,7 +2001,7 @@ async function startBooklet(file, fromOutside) {
   if (/\.docx?$/i.test(file.name)) {
     const r = await modal(`<h2>Make a PDF of it first</h2>
       <p>Slate can't read Word files directly, but a PDF of the booklet works perfectly and looks exactly like the Word document.</p>
-      <p class="eg"><b>Quickest, on Windows:</b> get the Slate Word helper (once per computer). Then right-click any Word file → <b>Send to → Slate</b>: it's made into a PDF and Slate asks which page to put it on.</p>
+      <p class="eg"><b>Quickest, on Windows:</b> get the Slate Word helper (once per computer). Then right-click any Word file → <b>Open with → Slate</b>: it's made into a PDF and Slate asks which page to put it on.</p>
       <p style="font-size:14px">Or in Word: <b>File → Save a Copy</b> → choose <b>PDF</b> → Save. Then insert or drop that PDF here.</p>`, [['OK', 0], ['Get the Word helper', 1, true]]);
     if (r === 1) getWordHelper();
     return;
@@ -2037,8 +2037,8 @@ function getWordHelper() {
   document.body.appendChild(a); a.click(); a.remove();
   modal(`<h2>Installing the Word helper</h2>
     <p>1. Open the file that just downloaded, <b>Install Slate Word helper</b>. If Chrome asks, choose <b>Keep</b>.</p>
-    <p>2. If Windows says “Windows protected your PC”, click <b>More info → Run anyway</b>. It only adds an item to the Send to menu, for you alone.</p>
-    <p class="eg">Then right-click a Word file (or several) → <b>Send to → Slate</b>. On Windows 11, Send to is under <b>Show more options</b> (or hold Shift as you right-click). Word makes a PDF next to the Word file, and Slate opens and asks which page to put the booklet on.</p>
+    <p>2. If Windows says “Windows protected your PC”, click <b>More info → Run anyway</b>, then <b>Install</b> in the Slate window. It only adds Slate to your right-click menu, for you alone.</p>
+    <p class="eg">Then right-click a Word file → <b>Open with → Slate</b>. For several files at once, select them → <b>Send to → Slate</b> (on Windows 11 that's under Show more options). Word makes a PDF next to each file, and Slate opens and asks which page to put the booklet on.</p>
     <p style="font-size:13px;color:var(--muted)">It needs Microsoft Word, and Slate installed as an app (the Install button in the top bar). To remove it, run the same file again. Some school computers block scripts: if so, use File → Save a Copy → PDF in Word instead.</p>`, [['OK', true, true]]);
 }
 function firstEmptyRow() {
