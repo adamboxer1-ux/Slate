@@ -2268,15 +2268,11 @@ function exportDialog() {
     const back = document.createElement('div'); back.id = 'modalBack';
     const o = { layout: app.exLayout || 'one', scope: 'page', answers: app.exAnswers !== false, booklets: app.exBooklets !== false, lines: app.exLines !== false };
     back.innerHTML = `<div class="modal panel wide" role="dialog" aria-modal="true" aria-label="Export to PDF">
-      <h2>Export to PDF</h2>
+      <div><h2>Export to PDF</h2><p style="color:var(--muted);font-size:14px">This page: ${esc(pg.title)}</p></div>
       <div><b style="font-size:14px">Layout</b><div class="ex-row" style="margin-top:6px">
         <button data-l="one">One box per page<small>Like slides. Landscape.</small></button>
         <button data-l="h2">Handouts, 2 per sheet<small>Portrait A4, boxes stacked.</small></button>
         <button data-l="h4">Handouts, 4 per sheet<small>Landscape A4, 2 × 2.</small></button></div></div>
-      <div><b style="font-size:14px">What to export</b><div class="ex-row" style="margin-top:6px">
-        <button data-s="page">This page<small>${esc(pg.title)}</small></button>
-        <button data-s="section">This section<small>${esc(sec.name)} · ${sec.pages.length} page${sec.pages.length === 1 ? '' : 's'}</small></button>
-        <button data-s="notebook">Whole notebook<small>${esc(nb.name)}</small></button></div></div>
       <div class="ex-ticks">
         <label><input type="checkbox" id="exAns"> Show reveal-card answers</label>
         <label><input type="checkbox" id="exBk"> Include booklet pages (down the side)</label>
@@ -2287,10 +2283,8 @@ function exportDialog() {
     document.body.appendChild(back);
     const sync = () => {
       back.querySelectorAll('[data-l]').forEach(b => b.classList.toggle('on', b.dataset.l === o.layout));
-      back.querySelectorAll('[data-s]').forEach(b => b.classList.toggle('on', b.dataset.s === o.scope));
     };
     back.querySelectorAll('[data-l]').forEach(b => b.onclick = () => { o.layout = b.dataset.l; sync(); });
-    back.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { o.scope = b.dataset.s; sync(); });
     back.querySelector('#exAns').checked = o.answers; back.querySelector('#exBk').checked = o.booklets; back.querySelector('#exLines').checked = o.lines;
     const done = v => { back.remove(); res(v); };
     back.querySelector('[data-x="0"]').onclick = () => done(null);
