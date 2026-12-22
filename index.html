@@ -417,12 +417,61 @@ const FONTS = {
 const fontCSS = t => FONTS[t.font] || FONTS.Calibri;
 // Text boxes made with a tap grow with what's typed (up to the edge of their box) until resized by hand.
 const measureCtx = document.createElement('canvas').getContext('2d');
-function autoWidth(t, text) {
+function autoWidth(t, runs) {
   if (!t.auto) return;
-  measureCtx.font = `${t.italic ? 'italic ' : ''}${t.bold ? '700' : '400'} ${t.size}px ${fontCSS(t)}`;
-  let m = 0;
-  for (const line of (text != null ? text : t.text).split('\n')) m = Math.max(m, measureCtx.measureText(line).width);
+  let m = 0, cur = 0;
+  for (const r of (runs || runsOf(t))) {
+    measureCtx.font = `${r.i ? 'italic ' : ''}${r.b ? '700' : '400'} ${t.size}px ${fontCSS(t)}`;
+    const parts = r.t.split('\n');
+    parts.forEach((seg, k) => { if (k) { m = Math.max(m, cur); cur = 0; } cur += measureCtx.measureText(seg).width; });
+  }
+  m = Math.max(m, cur);
   t.w = Math.max(t.size * 4, Math.min(t.maxW || 1600, Math.ceil(m + t.size * 0.8)));
+}
+/* ----- Mixed formatting inside one text box -----
+   A text box always keeps its plain words in `text`, so older copies of Slate can still open the notebook
+   (they just show it without the mixed formatting). When parts are formatted differently, `rich` also
+   holds the pieces: [{ t:'words', b:1 (bold), i:1 (italic), c:'#colour' }]. */
+const runStyle = r => (r.b ? 1 : 0) + '|' + (r.i ? 1 : 0) + '|' + (r.c || '');
+function runsOf(t) { return t.rich || [{ t: t.text || '', b: t.bold ? 1 : 0, i: t.italic ? 1 : 0 }]; }
+function cleanRuns(runs) {
+  const out = [];
+  for (const r of runs) {
+    if (!r.t) continue;
+    const n = { t: r.t }; if (r.b) n.b = 1; if (r.i) n.i = 1; if (r.c) n.c = r.c;
+    const last = out[out.length - 1];
+    if (last && runStyle(last) === runStyle(n)) last.t += n.t; else out.push(n);
+  }
+  return out;
+}
+// Store runs on a text box: if everything shares one style, keep it as plain text with that style.
+function setRuns(t, runs) {
+  runs = cleanRuns(runs);
+  t.text = runs.map(r => r.t).join('');
+  if (runs.length && runs.every(r => runStyle(r) === runStyle(runs[0]))) {
+    t.bold = !!runs[0].b; t.italic = !!runs[0].i; if (runs[0].c) t.color = runs[0].c;
+    delete t.rich;
+  } else if (runs.length) { t.rich = runs; t.bold = runs.every(r => r.b); t.italic = runs.every(r => r.i); }
+  else delete t.rich;
+}
+function trimRuns(runs) {
+  runs = runs.map(r => ({ ...r }));
+  while (runs.length) {
+    const r = runs[runs.length - 1], v = r.t.replace(/\s+$/, '');
+    if (v) { r.t = v; break; } runs.pop();
+  }
+  return runs;
+}
+function fillRich(el, t, runs) {
+  el.textContent = '';
+  for (const r of runs) {
+    const sp = document.createElement('span');
+    sp.textContent = r.t;
+    if (r.b) sp.dataset.b = 1; if (r.i) sp.dataset.i = 1; if (r.c) sp.dataset.c = r.c;
+    sp.style.fontWeight = r.b ? '700' : '400'; sp.style.fontStyle = r.i ? 'italic' : 'normal';
+    sp.style.color = inkCol(r.c || t.color);
+    el.appendChild(sp);
+  }
 }
 const HL_ALPHA_LIGHT = 0.38, SMOOTH = 0.5, ERASER_PX = 10, PALM_MS = 350, MINZ = 0.03, MAXZ = 12;
 const TEXT_SCALE = 0.72;          // font size as a share of the line height
@@ -560,7 +609,9 @@ function normaliseNotebook(d) {
       const np = { id: p.id || uid(), title: p.title || 'Untitled page', settings: st,
         seq: p.seq || 0, view: p.view || null,
         strokes: (p.strokes || []).filter(k => Array.isArray(k.pts) && k.pts.length >= 3),
-        texts: (p.texts || []).filter(t => typeof t.text === 'string'),
+        texts: (p.texts || []).filter(t => typeof t.text === 'string').map(t => {
+          if (t.rich && !(Array.isArray(t.rich) && t.rich.every(r => r && typeof r.t === 'string') && t.rich.map(r => r.t).join('') === t.text)) { t = { ...t }; delete t.rich; }
+          return t; }),
         images: (p.images || []).filter(i => d.assets && d.assets[i.asset]),
         cards: (p.cards || []).filter(c => typeof c.q === 'string') };
       for (const k of np.strokes) np.seq = Math.max(np.seq, k.seq || 0);
@@ -1135,7 +1186,7 @@ function syncObjects() {
   }
   for (const t of pg.texts) {
     const el = document.createElement('div');
-    el.className = 'txt'; el.textContent = t.text; autoWidth(t);
+    el.className = 'txt'; if (t.rich) fillRich(el, t, t.rich); else el.textContent = t.text; autoWidth(t);
     if (editing && editing.t === t) el.style.visibility = 'hidden';
     objLayer.appendChild(el); objEls.set(t.id, el); placeEl('text', t);
   }
@@ -1426,6 +1477,14 @@ function colourButtons(current) {
 const textKey = t => [t.lh, t.color, t.font, t.bold, t.italic].join('|');
 function textTools(t) {
   const f = FONTS[t.font] ? t.font : 'Calibri';
+  if (editing && editing.t === t) {
+    const runs = editorRuns(), s = getEditSel();
+    let st;
+    if (editing.pending) st = editing.pending;
+    else if (s && s.a !== s.b) { const mid = splitRuns(runs, s.a, s.b).filter(r => r.mid); st = { b: mid.every(r => r.b), i: mid.every(r => r.i), c: mid.every(r => (r.c || t.color) === (mid[0].c || t.color)) ? (mid[0] && mid[0].c) || t.color : null }; }
+    else { const r = s ? styleAt(runs, s.a) : null; st = r ? { b: r.b, i: r.i, c: r.c || t.color } : { b: t.bold, i: t.italic, c: t.color }; }
+    t = { ...t, bold: !!st.b, italic: !!st.i, color: st.c || '' };
+  }
   return `<select data-act="font" title="Font" style="font:inherit;padding:5px;border:1px solid var(--border);border-radius:7px;max-width:150px">
       ${Object.keys(FONTS).map(n => `<option ${n === f ? 'selected' : ''} style="font-family:${FONTS[n].replace(/"/g, "'")}">${n}</option>`).join('')}</select>
     <button data-act="bold" title="Bold" style="font-weight:700;${t.bold ? 'background:#e8eefb' : ''}">B</button>
@@ -1441,8 +1500,9 @@ function renderActionBar() {
     h = `<button data-act="cdrag" title="Drag to move the card" style="cursor:move">✥ Move</button><span class="abl">Tab: question ↔ answer · Ctrl+V pastes a screenshot</span><button data-act="cimg">Add image</button><button data-act="done"><b>Done</b></button>`;
   } else if (editing) {
     const t = editing.t;
-    key = 'edit' + textKey(t);
-    h = `<button data-act="drag" title="Drag to move this text" style="cursor:move">✥ Move</button>${textTools(t)}<button data-act="done"><b>Done</b></button>`;
+    const tools = textTools(t);
+    key = 'edit' + textKey(t) + tools;
+    h = `<button data-act="drag" title="Drag to move this text" style="cursor:move">✥ Move</button>${tools}<button data-act="done"><b>Done</b></button>`;
   } else if (sel && sel.kind === 'cell') {
     key = 'cell' + sel.col + ',' + sel.row;
     h = `<span class="abl">Column ${sel.col + 1}</span>
@@ -1520,9 +1580,7 @@ $('#actionBar').addEventListener('click', e => {
       const m = Math.max(1, Math.min(4, Math.round(t.lh / sp) + (act === 'bigger' ? 1 : -1)));
       t.lh = m * sp; t.size = Math.round(t.lh * TEXT_SCALE);
     }
-    if (act === 'colour') t.color = b.dataset.c;
-    if (act === 'bold') t.bold = !t.bold;
-    if (act === 'italic') t.italic = !t.italic;
+    if (act === 'colour' || act === 'bold' || act === 'italic') return formatEditing(act, b.dataset.c);
     styleEditor(); updateSelUI();
     return;
   }
@@ -1548,9 +1606,9 @@ $('#actionBar').addEventListener('click', e => {
     const sp = pg.settings.lineSpacing, m = Math.max(1, Math.min(4, Math.round(it.lh / sp) + (act === 'bigger' ? 1 : -1)));
     change(o => { o.lh = m * sp; o.size = Math.round(o.lh * TEXT_SCALE); });
   }
-  else if (act === 'colour') change(o => { o.color = b.dataset.c; });
-  else if (act === 'bold') change(o => { o.bold = !o.bold; });
-  else if (act === 'italic') change(o => { o.italic = !o.italic; });
+  else if (act === 'colour') change(o => { o.color = b.dataset.c; if (o.rich) setRuns(o, o.rich.map(r => ({ ...r, c: undefined }))); });
+  else if (act === 'bold') change(o => { const v = !o.bold; o.bold = v; if (o.rich) setRuns(o, o.rich.map(r => ({ ...r, b: v ? 1 : 0 }))); });
+  else if (act === 'italic') change(o => { const v = !o.italic; o.italic = v; if (o.rich) setRuns(o, o.rich.map(r => ({ ...r, i: v ? 1 : 0 }))); });
   else if (act === 'bg') { change(o => { o.bg = true; }); setSel(null); toast('Image locked as background. Double-tap it with Select to unlock.'); }
   else if (act === 'unbg') change(o => { o.bg = false; });
   else if (act === 'shadow') change(o => { o.shadow = !o.shadow; });
@@ -1567,25 +1625,129 @@ $('#actionBar').addEventListener('click', e => {
 function startEdit(t, isNew) {
   endEdit();
   sel = null;
-  const ta = document.createElement('textarea');
-  ta.className = 'txt-edit'; ta.rows = 1; ta.spellcheck = true; ta.value = t.text;
+  const ta = document.createElement('div');
+  ta.className = 'txt-edit'; ta.spellcheck = true;
+  ta.setAttribute('contenteditable', 'plaintext-only');
+  fillRich(ta, t, runsOf(t));
   editLayer.appendChild(ta);
-  editing = { t, ta, isNew, before: isNew ? null : strip(t) };
+  editing = { t, ta, isNew, before: isNew ? null : strip(t), pending: null };
   styleEditor();
   const el = objEls.get(t.id); if (el) el.style.visibility = 'hidden';
   ta.addEventListener('input', () => { styleEditor(); updateSelUI(); });
-  ta.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); endEdit(); } e.stopPropagation(); });
+  ta.addEventListener('beforeinput', e => {
+    // after B / I / a colour with nothing selected, the next letters typed take that style
+    if (editing && editing.ta === ta && editing.pending && e.inputType === 'insertText' && e.data) { e.preventDefault(); typeWithPending(e.data); }
+  });
+  ta.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { e.preventDefault(); endEdit(); }
+    else if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'b' || e.key === 'B' || e.key === 'i' || e.key === 'I')) { e.preventDefault(); formatEditing(e.key.toLowerCase() === 'b' ? 'bold' : 'italic'); }
+    e.stopPropagation();
+  });
   ta.addEventListener('blur', () => setTimeout(() => { const a = document.activeElement; if (editing && editing.ta === ta && a !== ta && !(a && a.closest && a.closest('#actionBar'))) endEdit(); }, 0));
-  const focusEnd = () => { ta.focus({ preventScroll:true }); ta.setSelectionRange(ta.value.length, ta.value.length); };
+  const focusEnd = () => { ta.focus({ preventScroll:true }); setEditSel(editorText().length, editorText().length); };
   focusEnd(); setTimeout(() => { if (document.activeElement !== ta && editing && editing.ta === ta) focusEnd(); }, 0);
   updateSelUI();
 }
+// Read the editor back into styled pieces.
+function editorRuns() {
+  const { t, ta } = editing, runs = [];
+  const walk = n => {
+    if (n.nodeType === 3) {
+      const el = n.parentElement;
+      if (!el || el === ta) runs.push({ t: n.nodeValue, b: t.bold ? 1 : 0, i: t.italic ? 1 : 0 });
+      else {
+        const cs = getComputedStyle(el), sp = el.closest('[data-c]');
+        runs.push({ t: n.nodeValue, b: Number(cs.fontWeight) >= 600 ? 1 : 0, i: cs.fontStyle === 'italic' ? 1 : 0, c: sp && ta.contains(sp) ? sp.dataset.c : undefined });
+      }
+    } else if (n.nodeName === 'BR') runs.push({ t: '\n' });
+    else for (const k of n.childNodes) walk(k);
+  };
+  for (const k of ta.childNodes) walk(k);
+  return cleanRuns(runs);
+}
+const editorText = () => editorRuns().map(r => r.t).join('');
+// Character offsets of the selection inside the editor.
+function getEditSel() {
+  const ta = editing.ta, s = getSelection();
+  if (!s.rangeCount || !ta.contains(s.anchorNode)) return null;
+  const r = s.getRangeAt(0), pre = document.createRange();
+  pre.selectNodeContents(ta); pre.setEnd(r.startContainer, r.startOffset);
+  const a = pre.toString().length;
+  return { a, b: a + r.toString().length };
+}
+function setEditSel(a, b) {
+  const ta = editing.ta, s = getSelection(), r = document.createRange();
+  const find = off => {
+    const w = document.createTreeWalker(ta, NodeFilter.SHOW_TEXT); let n, last = null;
+    while ((n = w.nextNode())) { if (off <= n.nodeValue.length) return [n, off]; off -= n.nodeValue.length; last = n; }
+    return last ? [last, last.nodeValue.length] : [ta, ta.childNodes.length];
+  };
+  const [n1, o1] = find(a), [n2, o2] = find(b);
+  r.setStart(n1, o1); r.setEnd(n2, o2); s.removeAllRanges(); s.addRange(r);
+}
+// Split pieces at character offsets a and b, so the middle part can be restyled.
+function splitRuns(runs, a, b) {
+  const out = []; let pos = 0;
+  for (const r of runs) {
+    const end = pos + r.t.length, cuts = [pos, Math.max(pos, Math.min(end, a)), Math.max(pos, Math.min(end, b)), end];
+    for (let k = 0; k < 3; k++) if (cuts[k + 1] > cuts[k]) out.push({ ...r, t: r.t.slice(cuts[k] - pos, cuts[k + 1] - pos), mid: k === 1 });
+    pos = end;
+  }
+  return out;
+}
+function styleAt(runs, off) {
+  let pos = 0;
+  for (const r of runs) { if (off > pos && off <= pos + r.t.length) return r; pos += r.t.length; }
+  return runs[0] || { b: editing.t.bold ? 1 : 0, i: editing.t.italic ? 1 : 0 };
+}
+// Bold, italic or a colour while typing: applies to the selected words, or (with nothing selected) to what you type next.
+function formatEditing(act, colour) {
+  const t = editing.t, sel0 = getEditSel() || { a: editorText().length, b: editorText().length };
+  const runs = editorRuns();
+  if (sel0.a === sel0.b) {
+    const base = editing.pending || styleAt(runs, sel0.a), p = { b: base.b ? 1 : 0, i: base.i ? 1 : 0, c: base.c };
+    if (act === 'bold') p.b = p.b ? 0 : 1; else if (act === 'italic') p.i = p.i ? 0 : 1; else p.c = colour;
+    editing.pending = { ...p, at: sel0.a };
+    if (!runs.length) { if (act === 'colour') t.color = colour; else if (act === 'bold') t.bold = !!p.b; else t.italic = !!p.i; editing.pending = null; editing.ta.style.color = inkCol(t.color); }
+    styleEditor(); updateSelUI(); editing.ta.focus({ preventScroll:true }); setEditSel(sel0.a, sel0.a);
+    return;
+  }
+  const parts = splitRuns(runs, sel0.a, sel0.b), mid = parts.filter(r => r.mid);
+  if (act === 'bold') { const v = mid.every(r => r.b) ? 0 : 1; mid.forEach(r => { r.b = v; }); }
+  else if (act === 'italic') { const v = mid.every(r => r.i) ? 0 : 1; mid.forEach(r => { r.i = v; }); }
+  else mid.forEach(r => { r.c = colour; });
+  const clean = cleanRuns(parts.map(({ mid, ...r }) => r));
+  setRuns(t, clean);
+  fillRich(editing.ta, t, clean);
+  styleEditor(); updateSelUI();
+  editing.ta.focus({ preventScroll:true }); setEditSel(sel0.a, sel0.b);
+}
+function typeWithPending(text) {
+  const p = editing.pending, cur = getEditSel() || { a: editorText().length, b: editorText().length };
+  const runs = splitRuns(editorRuns(), cur.a, cur.b).filter(r => !r.mid).map(({ mid, ...r }) => r);
+  const out = splitRuns(runs, cur.a, cur.a).map(({ mid, ...r }) => r);
+  let pos = 0, k = 0;
+  for (; k < out.length && pos + out[k].t.length <= cur.a; k++) pos += out[k].t.length;
+  if (k < out.length && pos < cur.a) { const r = out[k], cut = cur.a - pos; out.splice(k, 1, { ...r, t: r.t.slice(0, cut) }, { ...r, t: r.t.slice(cut) }); k++; }
+  out.splice(k, 0, { t: text, b: p.b, i: p.i, c: p.c });
+  const clean = cleanRuns(out);
+  editing.pending = null;
+  setRuns(editing.t, clean); fillRich(editing.ta, editing.t, clean);
+  setEditSel(cur.a + text.length, cur.a + text.length);
+  styleEditor(); updateSelUI();
+}
+document.addEventListener('selectionchange', () => {
+  if (!editing) return;
+  const s = getEditSel();
+  if (editing.pending && (!s || s.a !== s.b || s.a !== editing.pending.at)) editing.pending = null;
+  updateSelUI();
+});
 function styleEditor() {
   const { t, ta } = editing;
-  autoWidth(t, ta.value);
+  autoWidth(t, editorRuns());
   Object.assign(ta.style, { left: t.x + 'px', top: t.y + 'px', width: t.w + 'px', fontSize: t.size + 'px', lineHeight: t.lh + 'px', color: inkCol(t.color),
     fontFamily: fontCSS(t), fontWeight: t.bold ? '700' : '400', fontStyle: t.italic ? 'italic' : 'normal' });
-  ta.style.height = 'auto'; ta.style.height = Math.max(t.lh, ta.scrollHeight) + 'px';
+  ta.style.height = 'auto'; ta.style.minHeight = t.lh + 'px';
 }
 let cardEdit = null;
 function startCardEdit(k, isNew, focus = 'q') {
@@ -1705,8 +1867,9 @@ function endEdit() {
   if (cardEdit) finishCardEdit();
   if (!editing) return;
   const { t, ta, isNew, before } = editing;
+  const finalRuns = trimRuns(editorRuns());
   editing = null;
-  t.text = ta.value.replace(/\s+$/, '');
+  setRuns(t, finalRuns);
   ta.remove();
   const empty = !t.text.trim();
   if (isNew) {
@@ -1769,6 +1932,7 @@ async function insertImages(files, at) {
 document.addEventListener('paste', e => {
   const cd = e.clipboardData; if (!cd) return;
   const files = [...cd.items].filter(i => i.kind === 'file' && i.type.startsWith('image/')).map(i => i.getAsFile()).filter(Boolean);
+  if (editing && cd.getData('text/plain')) return;            // typing in a text box: paste the words
   if (files.length && cardEdit) { e.preventDefault(); attachCardImage(files[0], cardEdit.field || 'a'); return; }
   if (files.length && sel && sel.kind === 'card') { e.preventDefault(); attachCardImage(files[0], 'a'); return; }
   if (files.length) { e.preventDefault(); insertImages(files); return; }
