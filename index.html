@@ -37,6 +37,22 @@
   .im.bgimg { z-index:0; }
   .im.fg { z-index:1; }
   .im.shadow { border-radius:6px; box-shadow:0 12px 34px rgba(20,25,40,.20), 0 3px 9px rgba(20,25,40,.14); }   /* notebook units, so it scales with zoom */
+  .tcard { position:absolute; z-index:0; overflow:hidden; display:flex; font-family:Poppins, "Segoe UI", sans-serif; pointer-events:none; }
+  .tcard .tc-bar { position:absolute; left:0; top:0; bottom:0; }
+  .tcard .tc-text { flex:1 1 0; min-width:0; display:flex; flex-direction:column; justify-content:center; box-sizing:border-box; }
+  .tcard .tc-text > * { margin:0; overflow-wrap:break-word; }
+  .tcard .tc-label { font-weight:600; text-transform:uppercase; }
+  .tcard .tc-title { font-weight:700; line-height:1.12; white-space:pre-wrap; }
+  .tcard .tc-sub { line-height:1.45; white-space:pre-wrap; }
+  .tcard .tc-pres { font-weight:600; }
+  .tcard .tc-pic { flex:none; height:100%; object-fit:cover; display:block; }
+  .tcard .tc-edit { position:absolute; display:none; font-weight:600; border-radius:2em; background:var(--accent); color:#fff; white-space:nowrap; }
+  body.tool-select .tcard .tc-edit, body.tool-text .tcard .tc-edit { display:block; }
+  #titleEditor { width:330px; }
+  #titleEditor label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--muted); }
+  #titleEditor input[type=text], #titleEditor textarea { font:inherit; font-size:14px; color:var(--text); padding:7px 9px; border:1px solid var(--border); border-radius:8px; background:var(--field, #fff); resize:vertical; }
+  #titleEditor .tpic { display:flex; gap:8px; align-items:center; }
+  #titleEditor .tpic img { width:64px; height:40px; object-fit:cover; border-radius:5px; }
   .txt, .txt-edit { position:absolute; z-index:2; white-space:pre-wrap; overflow-wrap:break-word; margin:0; padding:0;
     font-family:Calibri, "Segoe UI", system-ui, sans-serif; }
   .txt-edit { pointer-events:auto; border:0; background:transparent; resize:none; overflow:hidden;
@@ -374,6 +390,7 @@
 </div>
 
 <input type="file" id="fileInput" accept=".slate,.json,application/json" hidden>
+<input type="file" id="titleImgInput" accept="image/*" hidden>
 <input type="file" id="imageInput" accept="image/*" multiple hidden>
 <input type="file" id="cardImgInput" accept="image/*" hidden>
 <input type="file" id="wmInput" accept="image/*" hidden>
@@ -1178,6 +1195,7 @@ function placeEl(kind, it) {
 }
 function syncObjects() {
   objLayer.textContent = ''; objEls.clear();
+  renderTitleCard();
   for (const im of pg.images) {
     const el = document.createElement('img');
     el.className = 'im ' + (im.bg ? 'bgimg' : 'fg') + (im.shadow ? ' shadow' : ''); el.draggable = false; el.alt = '';
@@ -1199,6 +1217,108 @@ function syncObjects() {
   for (const k of pg.cards) k._h = objEls.get(k.id).offsetHeight;
   invalidateBounds();
 }
+/* ----- Title screen in box 1.1 -----
+   An optional page setting: { label, title, sub, pres, img (picture id), accent }. Pages without it are
+   untouched, and older copies of Slate simply ignore it and show a normal box 1.1. */
+const TITLE_ACCENTS = ['#2563eb', '#6d4bd1', '#0891b2', '#15803d', '#ea580c', '#dc2626', '#db2777', '#1f2328'];
+function titleOf(p = pg) { const t = p && p.settings.titleBox; return t && t.on ? t : null; }
+function renderTitleCard() {
+  const tb = titleOf(); if (!tb) return;
+  const d = frameDims(), u = d.fw / 1120, dark = TH && TH.name === 'dark';
+  const acc = tb.accent || TH.accent, rad = Math.min(28, d.fw * 0.012);
+  const el = document.createElement('div'); el.className = 'tcard';
+  Object.assign(el.style, { left: '0px', top: '0px', width: d.fw + 'px', height: d.fh + 'px', borderRadius: rad + 'px', background: TH.card, color: dark ? '#eef3f1' : '#1f2328' });
+  const bar = document.createElement('div'); bar.className = 'tc-bar'; bar.style.width = 16 * u + 'px'; bar.style.background = acc; el.appendChild(bar);
+  const tx = document.createElement('div'); tx.className = 'tc-text';
+  tx.style.padding = `0 ${56 * u}px 0 ${80 * u}px`;
+  const add = (cls, text, css) => { if (!text || !String(text).trim()) return; const e = document.createElement('p'); e.className = cls; e.textContent = text; Object.assign(e.style, css); tx.appendChild(e); };
+  const muted = dark ? '#b9cbc3' : '#4b5563';
+  add('tc-label', tb.label, { fontSize: 15 * u + 'px', letterSpacing: 2 * u + 'px', color: acc, marginBottom: 18 * u + 'px' });
+  add('tc-title', tb.title, { fontSize: 54 * u + 'px', letterSpacing: -0.5 * u + 'px' });
+  add('tc-sub', tb.sub, { fontSize: 22 * u + 'px', color: muted, marginTop: (tb.title ? 22 : 0) * u + 'px' });
+  add('tc-pres', tb.pres, { fontSize: 17 * u + 'px', marginTop: 44 * u + 'px' });
+  el.appendChild(tx);
+  if (tb.img && nb.assets[tb.img]) {
+    const im = document.createElement('img'); im.className = 'tc-pic'; im.alt = ''; im.draggable = false;
+    im.src = nb.assets[tb.img]; im.style.width = 460 * u + 'px'; el.appendChild(im);
+  }
+  const ed = document.createElement('span'); ed.className = 'tc-edit'; ed.textContent = 'Edit title screen';
+  Object.assign(ed.style, { top: 22 * u + 'px', left: 80 * u + 'px', fontSize: 14 * u + 'px', padding: `${6 * u}px ${14 * u}px` });
+  el.appendChild(ed);
+  objLayer.appendChild(el); objEls.set('__title', el);
+}
+function titleHitAt(sx, sy) {
+  if (!titleOf() || !(tool.type === 'select' || tool.type === 'text')) return false;
+  const el = objEls.get('__title'), b = el && el.querySelector('.tc-edit'); if (!b) return false;
+  const r = b.getBoundingClientRect(), pad = 8;
+  return sx >= r.left - pad && sx <= r.right + pad && sy >= r.top - pad && sy <= r.bottom + pad;
+}
+let titleEdit = null;
+function setTitleBox(tb) { pg.settings = { ...pg.settings, titleBox: tb }; syncObjects(); requestRender(); markDirty(); }
+function openTitleEditor() {
+  closePopover(); endEdit(); setSel(null);
+  const before = { ...pg.settings };
+  if (!titleOf()) setTitleBox({ on: true, label: '', title: pg.title && pg.title !== 'Untitled page' ? pg.title : '', sub: '', pres: '', img: null, accent: null, ...(pg.settings.titleBox || {}), on: true });
+  const pop = document.createElement('div');
+  pop.className = 'popover panel'; pop.id = 'titleEditor';
+  pop.innerHTML = `
+    <b style="font-size:14px">Title screen · box 1.1</b>
+    <label>Small label above the title<input type="text" data-k="label" placeholder="e.g. INSET · 6 January"></label>
+    <label>Title<textarea data-k="title" rows="2"></textarea></label>
+    <label>Subtitle<textarea data-k="sub" rows="2"></textarea></label>
+    <label>Presenter<input type="text" data-k="pres"></label>
+    <div class="tpic"><span id="tpThumb"></span><button class="btn" id="tpPick">Add picture</button><button class="btn" id="tpDel" hidden>Remove</button></div>
+    <div style="font-size:12px;color:var(--muted);margin-top:-4px">Or paste a picture (Ctrl+V) while this is open. Leave a box empty to hide it.</div>
+    <div class="swatches">${TITLE_ACCENTS.map(c => `<button class="sw" data-c="${c}" style="background:${c}" title="Accent colour"></button>`).join('')}</div>
+    <div class="actions"><button class="btn danger" id="tpOff">Turn off</button><button class="btn" id="tpDone"><b>Done</b></button></div>`;
+  document.body.appendChild(pop); popover = pop;
+  const a = toScreen(frameDims().fw, 0);
+  pop.style.left = Math.max(10, Math.min(innerWidth - pop.offsetWidth - 10, a.x + 14)) + 'px';
+  pop.style.top = Math.max(10, Math.min(innerHeight - pop.offsetHeight - 10, a.y)) + 'px';
+  titleEdit = { before, pop };
+  const tb = () => pg.settings.titleBox;
+  const sync = () => {
+    const t = tb();
+    pop.querySelectorAll('.sw').forEach(b => b.classList.toggle('on', (t.accent || TH.accent).toLowerCase() === b.dataset.c));
+    const has = t.img && nb.assets[t.img];
+    pop.querySelector('#tpThumb').innerHTML = has ? `<img src="${nb.assets[t.img]}" alt="">` : '';
+    pop.querySelector('#tpPick').textContent = has ? 'Change picture' : 'Add picture';
+    pop.querySelector('#tpDel').hidden = !has;
+  };
+  pop.querySelectorAll('[data-k]').forEach(f => {
+    f.value = tb()[f.dataset.k] || '';
+    f.addEventListener('input', () => setTitleBox({ ...tb(), [f.dataset.k]: f.value }));
+    f.addEventListener('keydown', e => { if (e.key === 'Escape') closeTitleEditor(); e.stopPropagation(); });
+  });
+  pop.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.c) { setTitleBox({ ...tb(), accent: b.dataset.c }); sync(); }
+    else if (b.id === 'tpPick') $('#titleImgInput').click();
+    else if (b.id === 'tpDel') { setTitleBox({ ...tb(), img: null }); sync(); }
+    else if (b.id === 'tpOff') { setTitleBox({ ...tb(), on: false }); closeTitleEditor(); toast('Title screen off. Box 1.1 is back to normal'); }
+    else if (b.id === 'tpDone') closeTitleEditor();
+  });
+  titleEdit.sync = sync; sync();
+  pop.querySelector('[data-k=title]').focus();
+}
+function closeTitleEditor() {
+  if (!titleEdit) return;
+  const { before, pop } = titleEdit; titleEdit = null;
+  pop.remove(); if (popover === pop) popover = null;
+  const after = { ...pg.settings };
+  if (JSON.stringify(before.titleBox || null) !== JSON.stringify(after.titleBox || null)) pushUndo({ type:'settings', before, after });
+  updateUndoButtons();
+}
+async function setTitleImage(file) {
+  try {
+    const { url } = await imageToDataURL(file);
+    const id = uid(); nb.assets[id] = url;
+    setTitleBox({ ...pg.settings.titleBox, img: id });
+    if (titleEdit) titleEdit.sync();
+  } catch (e) { toast('Could not read that image'); }
+}
+$('#titleImgInput').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) setTitleImage(f); });
+
 // A reveal card: question on top, answer underneath behind a cover until revealed.
 function cardEl(k) {
   const el = document.createElement('div');
@@ -1508,6 +1628,7 @@ function renderActionBar() {
     h = `<span class="abl">Column ${sel.col + 1}</span>
          <button data-act="insColL">⇤ Insert left</button><button data-act="insColR">Insert right ⇥</button>
          <button data-act="delCol" class="danger">Delete</button><div class="brk"></div>
+         ${sel.col === 0 && sel.row === 0 ? `<button data-act="titleScreen">${titleOf() ? 'Edit title screen' : 'Make title screen'}</button><div class="brk"></div>` : ''}
          <span class="abl">Row ${sel.row + 1}</span>
          <button data-act="insRowA">⤒ Insert above</button><button data-act="insRowB">Insert below ⤓</button>
          <button data-act="delRow" class="danger">Delete</button>`;
@@ -1564,6 +1685,7 @@ $('#actionBar').addEventListener('click', e => {
   if (cardEdit) { if (act === 'done') endEdit(); if (act === 'cimg') { cardImgPicking = true; $('#cardImgInput').click(); } return; }
   if (sel && sel.kind === 'cell') {
     const { col, row } = sel;
+    if (act === 'titleScreen') return openTitleEditor();
     if (act === 'insColL') gridOp('insCol', col);
     if (act === 'insColR') { gridOp('insCol', col + 1); setSel({ kind:'cell', col: col + 1, row }); }
     if (act === 'delCol') gridOp('delCol', col);
@@ -1932,6 +2054,8 @@ async function insertImages(files, at) {
 document.addEventListener('paste', e => {
   const cd = e.clipboardData; if (!cd) return;
   const files = [...cd.items].filter(i => i.kind === 'file' && i.type.startsWith('image/')).map(i => i.getAsFile()).filter(Boolean);
+  if (titleEdit && files.length) { e.preventDefault(); setTitleImage(files[0]); return; }
+  if (titleEdit) return;
   if (editing && cd.getData('text/plain')) return;            // typing in a text box: paste the words
   if (files.length && cardEdit) { e.preventDefault(); attachCardImage(files[0], cardEdit.field || 'a'); return; }
   if (files.length && sel && sel.kind === 'card') { e.preventDefault(); attachCardImage(files[0], 'a'); return; }
@@ -2312,6 +2436,7 @@ live.addEventListener('pointerdown', e => {
   e.preventDefault();
   const rk = (e.pointerType !== 'mouse' || e.button === 0) && !(e.buttons & 32) ? revealHitAt(e.clientX, e.clientY) : null;
   if (rk) { if (editing || cardEdit) endEdit(); toggleReveal(rk); return; }
+  if ((e.pointerType !== 'mouse' || e.button === 0) && titleHitAt(e.clientX, e.clientY)) { openTitleEditor(); return; }
   const eff = toolFor(e);
   if (editing || cardEdit) {
     if (editing && editHandleDown(e)) return;
@@ -2519,6 +2644,7 @@ let fingerTap = null;
 function onFingerTap(sx, sy) {
   const rk = revealHitAt(sx, sy);
   if (rk) { if (editing || cardEdit) endEdit(); return toggleReveal(rk); }
+  if (titleHitAt(sx, sy)) return openTitleEditor();
   const w = toWorld(sx, sy), now = performance.now();
   const dbl = lastTap && now - lastTap.t < 450 && Math.hypot(sx - lastTap.x, sy - lastTap.y) < 30;
   lastTap = { t: now, x: sx, y: sy };
@@ -2897,6 +3023,7 @@ function renderToolbar() {
         <button class="tb" id="tZout" title="Zoom out (-)">${icon('zout')}</button>
         <button class="tb" id="tFit" title="Fit everything (F)">${icon('fit')}</button>`;
   $('#toolbar').innerHTML = h;
+  document.body.classList.toggle('tool-select', tool.type === 'select'); document.body.classList.toggle('tool-text', tool.type === 'text');
   uiLeftPx = Math.max($('#toolbar').getBoundingClientRect().right, (app.sidebar ? 252 : 10) + 62) + 12;
   updateUndoButtons();
 }
@@ -2914,6 +3041,7 @@ function setTool(t) {
   if (t.type !== 'eraser') eraserCursor = null;
   if (t.type === 'pen') { const p = currentPen(); if (p.kind === 'pen') lastInkColor = p.color; }
   live.classList.toggle('selecting', t.type === 'select');
+
   live.classList.toggle('texting', t.type === 'text');
   live.classList.toggle('panning', t.type === 'hand');
   live.classList.toggle('nocursor', t.type === 'pen' || t.type === 'eraser');
@@ -2956,7 +3084,10 @@ $('#toolbar').addEventListener('contextmenu', e => {
 
 /* ----- pen editor ----- */
 let popover = null;
-function closePopover() { if (popover) { popover.remove(); popover = null; } }
+function closePopover() {
+  if (titleEdit && popover === titleEdit.pop) return closeTitleEditor();
+  if (popover) { popover.remove(); popover = null; }
+}
 function openEraserOptions() {
   closePopover();
   const anchor = document.querySelector('[data-tool="eraser"]');
@@ -3397,6 +3528,7 @@ function* serializeSteps(full) {
       for (const i of p.images) used.add(i.asset);
       for (const k of (p.cards || [])) { if (k.qImg) used.add(k.qImg); if (k.aImg) used.add(k.aImg); }
       if (p.settings.wmAsset) used.add(p.settings.wmAsset);
+      if (p.settings.titleBox && p.settings.titleBox.img) used.add(p.settings.titleBox.img);
       const fp = pageFP(p);
       let c = pageCache.get(p);
       if (full || p === pg || !c || c.fp !== fp) { c = { fp, json: pageJSON(p) }; pageCache.set(p, c); yield c.json.length; }
