@@ -158,6 +158,7 @@
   #modalBack .modal p { margin:0; }
   #modalBack .modal .eg { padding:10px 12px; border-radius:10px; background:var(--on); font-size:14px; }
   #modalBack .modal .actions { display:flex; justify-content:flex-end; gap:8px; margin-top:6px; }
+  #updateBar { position:fixed; left:50%; bottom:22px; transform:translateX(-50%); z-index:65; display:flex; align-items:center; gap:6px; padding:8px 8px 8px 18px; border-radius:999px; font-size:14px; box-shadow:0 8px 28px rgba(0,0,0,.18); }
   #player { position:fixed; inset:0; z-index:70; background:rgba(0,0,0,.92); display:flex; align-items:center; justify-content:center; }
   #player video { max-width:100%; max-height:100%; width:100%; height:100%; object-fit:contain; background:#000; }
   #player .pl-close { position:absolute; top:14px; right:16px; z-index:2; width:44px; height:44px; border-radius:50%; border:0; background:rgba(255,255,255,.14); color:#fff; font-size:24px; cursor:pointer; }
@@ -1786,6 +1787,18 @@ function startEdit(t, isNew) {
   const focusEnd = () => { ta.focus({ preventScroll:true }); setEditSel(editorText().length, editorText().length); };
   focusEnd(); setTimeout(() => { if (document.activeElement !== ta && editing && editing.ta === ta) focusEnd(); }, 0);
   updateSelUI();
+}
+function showUpdateReady() {
+  if (document.getElementById('updateBar')) return;
+  const bar = document.createElement('div'); bar.id = 'updateBar'; bar.className = 'panel';
+  bar.innerHTML = `<span>A new version of Slate is ready</span><button class="btn" id="upLater">Later</button><button class="btn" id="upGo"><b>Reload</b></button>`;
+  document.body.appendChild(bar);
+  bar.querySelector('#upLater').onclick = () => bar.remove();
+  bar.querySelector('#upGo').onclick = async () => {
+    bar.querySelector('#upGo').innerHTML = '<b>Saving…</b>';
+    try { if (editing || cardEdit) endEdit(); if (dirty || saving) await autosave(); } catch (e) {}
+    location.reload();
+  };
 }
 /* ----- Links in text: web pages, and videos kept on this computer -----
    A video link stores where the file sits inside a folder you've let Slate look in (e.g. "Year 10/titration.mp4"
@@ -4057,7 +4070,14 @@ async function openLaunchedFile(h) {
   } catch (e) { toast('Could not open that file: ' + e.message); }
 }
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(e => console.warn('offline support unavailable', e)));
+  // When a new version of Slate has been downloaded in the background, offer a one-click reload.
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) showUpdateReady(); });
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').then(reg => {
+    const check = () => reg.update().catch(() => {});
+    setInterval(check, 30 * 60 * 1000);                             // look again every half hour while open
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+  }).catch(e => console.warn('offline support unavailable', e)));
 }
 let installPrompt = null;
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; $('#btnInstall').hidden = false; });

@@ -1,10 +1,11 @@
 // Slate service worker: makes the app work offline and quietly picks up new versions.
 // Bump VERSION whenever the app files change.
-const VERSION = 'slate-33';
+const VERSION = 'slate-34';
 const FILES = ['./', './index.html', './manifest.webmanifest', './icons/icon-48.png', './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png'];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES)));
+  // fetch past the browser's own cache, so a new version always gets the newest files
+  e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))));
   self.skipWaiting();
 });
 self.addEventListener('activate', e => {
