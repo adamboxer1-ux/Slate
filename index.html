@@ -3814,7 +3814,7 @@ function eraseShapesAt(w, r) {
 }
 function eraseAt(sx, sy) {
   const r = eraserPx() / cam.z, w = toWorld(sx, sy), samples = [];
-  if (active && active.shapes) eraseShapesAt(w, r);
+  // shapes are like pictures: the eraser leaves them alone (select one and press Delete to remove it)
   if (active.lw) {
     const d = Math.hypot(w.x - active.lw.x, w.y - active.lw.y), steps = Math.min(200, Math.ceil(d / (r * 0.5)));
     for (let i = 1; i <= steps; i++) samples.push({ x: active.lw.x + (w.x - active.lw.x) * i / steps, y: active.lw.y + (w.y - active.lw.y) * i / steps });
@@ -4892,7 +4892,7 @@ async function autosave(full, now) {
     const json = await serializeAsync(full, now);
     if (json == null) return;                                   // a different notebook was opened meanwhile
     try { await backupParts(json); } catch (e) { console.warn('browser backup failed', e); }
-    if (handle && filePerm && handle === fileHandle) await writeFile(json, now);
+    if (handle && filePerm && handle === fileHandle) { const t0 = performance.now(); await writeFile(json, now); diag.saves++; diag.saveAt = diag.clock(); diag.saveMs = Math.round(performance.now() - t0); }
     if (editGen === gen) dirty = false; else saveTimer = setTimeout(idleSave, 1000);
   })();
   try { await saving; } finally {
@@ -5065,6 +5065,9 @@ const hud = {
       this.el.style.cssText = 'position:fixed;right:10px;bottom:10px;z-index:50;background:rgba(20,22,26,.88);color:#cfe;font:12px/1.5 ui-monospace,Consolas,monospace;padding:8px 12px;border-radius:8px;pointer-events:none;white-space:pre';
       document.body.appendChild(this.el);
       setInterval(() => this.tick(), 500);
+      let lastF = performance.now();                       // spot the window stalling (gaps between frames)
+      const f = t => { if (t - lastF > 120 && !document.hidden) { diag.pauses.push(Math.round(t - lastF) + 'ms@' + diag.clock()); if (diag.pauses.length > 20) diag.pauses.shift(); } lastF = t; requestAnimationFrame(f); };
+      requestAnimationFrame(f);
     }
     this.el.hidden = !this.on; this.tick();
   },
@@ -5079,13 +5082,19 @@ const hud = {
       `screen      ${innerWidth}×${innerHeight} @ ${DPR()}x  → ${live.width}×${live.height}px\n` +
       `fast ink    ${inkPresenter ? (app.inkTrail ? 'on' : 'off (setting)') : 'not available'}\n` +
       `low latency ${LOW_LATENCY ? 'on' : 'off'}\n` +
-      `page        ${pg.strokes.length} strokes, ${pg.texts.length} texts, ${pg.images.length} images`;
+      `page        ${pg.strokes.length} strokes, ${pg.texts.length} texts, ${pg.images.length} images\n` +
+      `graphics    ${diag.gpu ? diag.gpu + ' reset(s), last ' + diag.gpuAt : 'no resets'}\n` +
+      `saves       ${diag.saves}${diag.saveAt ? ', last ' + diag.saveAt + ' (' + diag.saveMs + ' ms)' : ''}\n` +
+      `pauses      ${diag.pauses.length ? diag.pauses.slice(-4).join(', ') : 'none'}`;
   },
 };
 
 /* =====================================================================
    Misc and start-up
    ===================================================================== */
+// What the pen diagnostics (D) report about flashes: graphics resets, saves and stalls, with times.
+const diag = { gpu:0, gpuAt:'', saves:0, saveAt:'', saveMs:0, pauses:[], clock: () => new Date().toTimeString().slice(0, 8) };
+for (const c of [bg, ink, live, tip]) c.addEventListener('contextlost', () => { diag.gpu++; diag.gpuAt = diag.clock(); });
 let toastTimer = null;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2800); }
 window.addEventListener('resize', () => { resize(); updateSelUI(); });
@@ -5132,8 +5141,12 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) showUpdateReady(); });
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').then(reg => {
     const check = () => reg.update().catch(() => {});
-    setInterval(check, 30 * 60 * 1000);                             // look again every half hour while open
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+    let last = Date.now();
+    const soon = () => { if (Date.now() - last > 60 * 1000) { last = Date.now(); check(); } };
+    setTimeout(check, 15 * 1000);                                   // shortly after opening
+    setInterval(() => { last = Date.now(); check(); }, 5 * 60 * 1000); // and every five minutes while open
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) soon(); });
+    window.addEventListener('focus', soon);                         // coming back to the window
   }).catch(e => console.warn('offline support unavailable', e)));
 }
 let installPrompt = null;
