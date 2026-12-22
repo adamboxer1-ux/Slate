@@ -2124,6 +2124,8 @@ function renderBookletPanel() {
   if (!app.bookletPanelOpen) { panel.hidden = true; tab.hidden = false; return; }
   tab.hidden = true; panel.hidden = false;
   let bk = list.find(b => b.id === nb.panelBooklet) || list[list.length - 1];
+  const oldList = panel.querySelector('.bp-list'), keepScroll = oldList && panel.dataset.bk === bk.id ? oldList.scrollTop : 0;
+  panel.dataset.bk = bk.id;
   panel.classList.toggle('snipping', bpSnip);
   panel.innerHTML = `<div class="bp-head">
       <select aria-label="Booklet">${list.map(b => `<option value="${b.id}"${b.id === bk.id ? ' selected' : ''}>${esc(b.name)}</option>`).join('')}<option value="__remove">Remove this booklet…</option></select>
@@ -2141,6 +2143,7 @@ function renderBookletPanel() {
   panel.querySelector('#bpSnip').onclick = () => { bpSnip = !bpSnip; renderBookletPanel(); };
   panel.querySelector('#bpClose').onclick = () => { app.bookletPanelOpen = false; saveApp(); bpSnip = false; renderBookletPanel(); };
   panel.querySelectorAll('.bp-page').forEach(el => el.addEventListener('pointerdown', e => bpPointerDown(e, el, bk.pages[+el.dataset.i])));
+  panel.querySelector('.bp-list').scrollTop = keepScroll;            // stay where you were in the booklet
 }
 $('#bookletTab').onclick = () => { app.bookletPanelOpen = true; saveApp(); renderBookletPanel(); };
 function bpPointerDown(e, el, p) {
