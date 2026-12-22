@@ -46,8 +46,6 @@
   .tcard .tc-sub { line-height:1.45; white-space:pre-wrap; }
   .tcard .tc-pres { font-weight:600; }
   .tcard .tc-pic { flex:none; height:100%; object-fit:cover; display:block; }
-  .tcard .tc-edit { position:absolute; display:none; font-weight:600; border-radius:2em; background:var(--accent); color:#fff; white-space:nowrap; }
-  body.tool-select .tcard .tc-edit, body.tool-text .tcard .tc-edit { display:block; }
   #titleEditor { width:330px; }
   #titleEditor label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--muted); }
   #titleEditor input[type=text], #titleEditor textarea { font:inherit; font-size:14px; color:var(--text); padding:7px 9px; border:1px solid var(--border); border-radius:8px; background:var(--field, #fff); resize:vertical; }
@@ -1242,16 +1240,7 @@ function renderTitleCard() {
     const im = document.createElement('img'); im.className = 'tc-pic'; im.alt = ''; im.draggable = false;
     im.src = nb.assets[tb.img]; im.style.width = 460 * u + 'px'; el.appendChild(im);
   }
-  const ed = document.createElement('span'); ed.className = 'tc-edit'; ed.textContent = 'Edit title screen';
-  Object.assign(ed.style, { top: 22 * u + 'px', left: 80 * u + 'px', fontSize: 14 * u + 'px', padding: `${6 * u}px ${14 * u}px` });
-  el.appendChild(ed);
   objLayer.appendChild(el); objEls.set('__title', el);
-}
-function titleHitAt(sx, sy) {
-  if (!titleOf() || !(tool.type === 'select' || tool.type === 'text')) return false;
-  const el = objEls.get('__title'), b = el && el.querySelector('.tc-edit'); if (!b) return false;
-  const r = b.getBoundingClientRect(), pad = 8;
-  return sx >= r.left - pad && sx <= r.right + pad && sy >= r.top - pad && sy <= r.bottom + pad;
 }
 let titleEdit = null;
 function setTitleBox(tb) { pg.settings = { ...pg.settings, titleBox: tb }; syncObjects(); requestRender(); markDirty(); }
@@ -1624,11 +1613,11 @@ function renderActionBar() {
     key = 'edit' + textKey(t) + tools;
     h = `<button data-act="drag" title="Drag to move this text" style="cursor:move">✥ Move</button>${tools}<button data-act="done"><b>Done</b></button>`;
   } else if (sel && sel.kind === 'cell') {
-    key = 'cell' + sel.col + ',' + sel.row;
-    h = `<span class="abl">Column ${sel.col + 1}</span>
+    key = 'cell' + sel.col + ',' + sel.row + !!titleOf();
+    h = `${sel.col === 0 && sel.row === 0 ? `<button data-act="titleScreen"><b>${titleOf() ? 'Edit title screen' : 'Make title screen'}</b></button><div class="brk"></div>` : ''}<span class="abl">Column ${sel.col + 1}</span>
          <button data-act="insColL">⇤ Insert left</button><button data-act="insColR">Insert right ⇥</button>
          <button data-act="delCol" class="danger">Delete</button><div class="brk"></div>
-         ${sel.col === 0 && sel.row === 0 ? `<button data-act="titleScreen">${titleOf() ? 'Edit title screen' : 'Make title screen'}</button><div class="brk"></div>` : ''}
+
          <span class="abl">Row ${sel.row + 1}</span>
          <button data-act="insRowA">⤒ Insert above</button><button data-act="insRowB">Insert below ⤓</button>
          <button data-act="delRow" class="danger">Delete</button>`;
@@ -2436,7 +2425,6 @@ live.addEventListener('pointerdown', e => {
   e.preventDefault();
   const rk = (e.pointerType !== 'mouse' || e.button === 0) && !(e.buttons & 32) ? revealHitAt(e.clientX, e.clientY) : null;
   if (rk) { if (editing || cardEdit) endEdit(); toggleReveal(rk); return; }
-  if ((e.pointerType !== 'mouse' || e.button === 0) && titleHitAt(e.clientX, e.clientY)) { openTitleEditor(); return; }
   const eff = toolFor(e);
   if (editing || cardEdit) {
     if (editing && editHandleDown(e)) return;
@@ -2644,7 +2632,6 @@ let fingerTap = null;
 function onFingerTap(sx, sy) {
   const rk = revealHitAt(sx, sy);
   if (rk) { if (editing || cardEdit) endEdit(); return toggleReveal(rk); }
-  if (titleHitAt(sx, sy)) return openTitleEditor();
   const w = toWorld(sx, sy), now = performance.now();
   const dbl = lastTap && now - lastTap.t < 450 && Math.hypot(sx - lastTap.x, sy - lastTap.y) < 30;
   lastTap = { t: now, x: sx, y: sy };
