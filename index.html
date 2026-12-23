@@ -3741,6 +3741,10 @@ live.addEventListener('pointermove', e => {
       else if (t.type === 'pen' && !spaceDown) eraserCursor = { x: e.clientX, y: e.clientY, kind:'pen', pen: nb.pens.find(p => p.id === t.penId) || nb.pens[0] };
       else eraserCursor = null;
       cursorDirty = true; scheduleLive();
+      // Windows doesn't always say when the pen is lifted out of range, which left the dot behind where the
+      // pen last hovered. So the dot fades out once the pen stops sending hover movements.
+      clearTimeout(hoverTimer);
+      if (e.pointerType === 'pen' && eraserCursor) hoverTimer = setTimeout(hideHoverDot, 450);
     }
     return;
   }
@@ -4245,6 +4249,10 @@ function endPointer(e) {
 }
 live.addEventListener('pointerup', endPointer);
 live.addEventListener('pointercancel', endPointer);
+let hoverTimer = 0;
+function hideHoverDot() { clearTimeout(hoverTimer); if (eraserCursor && !(active && active.mode === 'erase')) { eraserCursor = null; cursorDirty = true; scheduleLive(); } }
+window.addEventListener('pointerdown', e => { if (e.pointerType === 'touch' || e.target !== live) hideHoverDot(); }, true);   // a finger, or a tap on the toolbar
+window.addEventListener('blur', hideHoverDot);
 live.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch' && !active && eraserCursor) { eraserCursor = null; cursorDirty = true; scheduleLive(); } });
 live.addEventListener('contextmenu', e => e.preventDefault());
 live.addEventListener('wheel', e => {
