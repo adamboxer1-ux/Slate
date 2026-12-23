@@ -62,6 +62,14 @@
   .selbox { position:absolute; border:1.5px solid var(--accent); border-radius:2px; }
   .selbox.cell { border-width:3px; background:rgba(37,99,235,.05); }
   .selbox.locked { border-style:dashed; }
+  .tbl { position:absolute; }
+  .tbl .tc { position:absolute; box-sizing:border-box; padding-left:.45em; padding-right:.45em; white-space:pre-wrap; overflow:hidden; overflow-wrap:anywhere; }
+  .tbl .tc.pred { color:#9aa0a6; }
+  .tc-edit { position:absolute; box-sizing:border-box; padding-left:.45em; padding-right:.45em; white-space:pre-wrap; overflow-wrap:anywhere; outline:2.5px solid var(--accent); outline-offset:-1px; background:var(--card, #fff); z-index:3; cursor:text; }
+  .tbl-plus { position:absolute; width:30px; height:30px; border-radius:50%; border:none; background:var(--accent); color:#fff; font:600 22px/30px system-ui; padding:0; pointer-events:auto; box-shadow:0 2px 8px rgba(0,0,0,.25); cursor:pointer; }
+  #tableMenu .tg { display:grid; gap:3px; margin:8px 0; }
+  #tableMenu .tg span { width:22px; height:22px; border:1.5px solid var(--border); border-radius:3px; cursor:pointer; }
+  #tableMenu .tg span.on { background:var(--on); border-color:var(--accent); }
   .handle { position:absolute; width:14px; height:14px; background:#fff; border:2px solid var(--accent); border-radius:3px; }
   .edit-handle { position:fixed; z-index:8; width:22px; height:22px; border-radius:5px; cursor:nwse-resize; touch-action:none; pointer-events:auto; box-shadow:0 1px 4px rgba(0,0,0,.2); }
 
@@ -663,7 +671,7 @@ const hist = () => { let h = histories.get(pg.id); if (!h) { h = { u:[], r:[] };
    ===================================================================== */
 function makePage(title, settings) {
   return { id:uid(), title: title || 'Untitled page', settings:{ ...(settings || PAGE_DEFAULTS) }, seq:0, view:null,
-           strokes:[], texts:[], images:[], cards:[], shapes:[] };
+           strokes:[], texts:[], images:[], cards:[], shapes:[], tables:[] };
 }
 function makeSection(name, color) { return { id:uid(), name, color, pages:[ makePage('Page 1') ] }; }
 function makeNotebook(name) {
@@ -721,7 +729,9 @@ function normaliseNotebook(d) {
           return t; }),
         images: (p.images || []).filter(i => d.assets && d.assets[i.asset]),
         cards: (p.cards || []).filter(c => typeof c.q === 'string'),
-        shapes: (p.shapes || []).filter(x => x && SHAPE_TYPES.includes(x.type) && isFinite(x.x) && isFinite(x.w)) };
+        shapes: (p.shapes || []).filter(x => x && SHAPE_TYPES.includes(x.type) && isFinite(x.x) && isFinite(x.w)),
+        tables: (p.tables || []).filter(x => x && Array.isArray(x.cw) && Array.isArray(x.rh) && x.cw.length && x.rh.length && isFinite(x.x))
+                                .map(x => tblSync({ ...x, cells: x.cells && typeof x.cells === 'object' ? x.cells : {} })) };
       for (const k of np.strokes) np.seq = Math.max(np.seq, k.seq || 0);
       ns.pages.push(np);
     }
@@ -876,7 +886,7 @@ function hitStroke(s, x, y, r) {
    Page items (strokes, texts, images) and the box grid
    ===================================================================== */
 function textHeight(t) { return t._h || t.lh; }
-const arrFor = kind => kind === 'stroke' ? pg.strokes : kind === 'text' ? pg.texts : kind === 'card' ? pg.cards : kind === 'shape' ? (pg.shapes = pg.shapes || []) : pg.images;
+const arrFor = kind => kind === 'stroke' ? pg.strokes : kind === 'text' ? pg.texts : kind === 'card' ? pg.cards : kind === 'shape' ? (pg.shapes = pg.shapes || []) : kind === 'table' ? (pg.tables = pg.tables || []) : pg.images;
 function itemBox(kind, it) {
   if (kind === 'stroke') return geom(it).bbox;
   const h = kind === 'text' ? textHeight(it) : kind === 'card' ? (it._h || it.size * 6) : it.h;
@@ -891,6 +901,7 @@ function getContentBounds() {
   for (const i of pg.images) add(itemBox('image', i));
   for (const k of pg.cards) add(itemBox('card', k));
   for (const sh of (pg.shapes || [])) add(itemBox('shape', sh));
+  for (const tb of (pg.tables || [])) add(itemBox('table', tb));
   contentBounds = b || false;
   return b;
 }
@@ -915,7 +926,7 @@ function itemAnchor(kind, it) {
 }
 const cellOf = (a, d) => ({ col: Math.floor(a.x / d.px), row: Math.floor(a.y / d.py) });
 function allItems() {
-  return [ ...pg.strokes.map(it => ['stroke', it]), ...pg.texts.map(it => ['text', it]), ...pg.images.map(it => ['image', it]), ...pg.cards.map(it => ['card', it]), ...(pg.shapes || []).map(it => ['shape', it]) ];
+  return [ ...pg.strokes.map(it => ['stroke', it]), ...pg.texts.map(it => ['text', it]), ...pg.images.map(it => ['image', it]), ...pg.cards.map(it => ['card', it]), ...(pg.shapes || []).map(it => ['shape', it]), ...(pg.tables || []).map(it => ['table', it]) ];
 }
 function translateItem(kind, it, dx, dy) {
   if (kind === 'stroke') { const p = it.pts; for (let i = 0; i < p.length; i += 3) { p[i] += dx; p[i+1] += dy; } geomCache.delete(it); }
@@ -1303,6 +1314,7 @@ function placeEl(kind, it) {
   el.style.left = it.x + 'px'; el.style.top = it.y + 'px'; el.style.width = it.w + 'px';
   if (kind === 'image') el.style.height = it.h + 'px';
   else if (kind === 'card') el.style.fontSize = it.size + 'px';
+  else if (kind === 'table') { el.style.width = it.w + 'px'; el.style.height = it.h + 'px'; el.innerHTML = tableHTML(it); }
   else if (kind === 'shape') { el.style.width = Math.max(1, it.w) + 'px'; el.style.height = Math.max(1, it.h) + 'px'; el.innerHTML = shapeSVG(it); }
   else { Object.assign(el.style, { fontSize: it.size + 'px', lineHeight: it.lh + 'px', color: inkCol(it.color), fontFamily: fontCSS(it),
     fontWeight: it.bold ? '700' : '400', fontStyle: it.italic ? 'italic' : 'normal', paddingTop: textShift(it) + 'px' }); }
@@ -1330,6 +1342,10 @@ function syncObjects() {
     const el = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     el.setAttribute('class', 'shp');
     objLayer.appendChild(el); objEls.set(sh.id, el); placeEl('shape', sh);
+  }
+  for (const tb of (pg.tables || [])) {
+    const el = document.createElement('div'); el.className = 'tbl';
+    objLayer.appendChild(el); objEls.set(tb.id, el); placeEl('table', tb);
   }
   for (const t of pg.texts) {
     const el = document.createElement('div');
@@ -1728,6 +1744,8 @@ function hitObject(w, includeBg) {
     const t = pg.texts[i];
     if (w.x >= t.x && w.x <= t.x + t.w && w.y >= t.y && w.y <= t.y + textHeight(t)) return { kind:'text', it:t };
   }
+  const tbs = pg.tables || [], tp = 6 / cam.z;
+  for (let i = tbs.length - 1; i >= 0; i--) { const b = tbs[i]; if (w.x >= b.x - tp && w.x <= b.x + b.w + tp && w.y >= b.y - tp && w.y <= b.y + b.h + tp) return { kind:'table', it:b }; }
   const shs = pg.shapes || [];
   for (let i = shs.length - 1; i >= 0; i--) if (shapeHit(shs[i], w.x, w.y, 8 / cam.z, true)) return { kind:'shape', it:shs[i] };
   for (let i = pg.images.length - 1; i >= 0; i--) {
@@ -1808,6 +1826,7 @@ function updateSelUI() {
       uiLayer.appendChild(h);
     }
   }
+  drawTablePlus();
   renderActionBar();
   // place the bar above the selection (or below if there's no room)
   const anchor = r || editRectScreen();
@@ -1876,6 +1895,16 @@ function renderActionBar() {
          ${cols.map(c => `<button class="sw" data-act="mcolour" data-c="${c}" style="background:${c}" title="Change colour"></button>`).join('')}
          <button data-act="dup" title="Ctrl+D">Duplicate</button><button data-act="copy" title="Ctrl+C">Copy</button>
          <button data-act="delete" class="danger">Delete</button>`;
+  } else if (sel && sel.kind === 'table') {
+    const t = selItem(), cur = tblCur.get(t.id);
+    const cols = [...new Set(['#111111', ...nb.pens.filter(p => p.kind === 'pen').map(p => p.color), '#9ca3af'])];
+    key = 'table' + JSON.stringify([t.line, t.lw, t.size, t.cw.length, t.rh.length, cur]);
+    h = `<span class="abl">Lines</span>${cols.map(c => `<button class="sw${(t.line || '').toLowerCase() === c.toLowerCase() ? ' on' : ''}" data-act="tline" data-c="${c}" style="background:${c}" title="Line colour"></button>`).join('')}
+         <button data-act="tthin" title="Thinner lines">−</button><span class="abl" style="min-width:1.6em;text-align:center">${t.lw || 2}</span><button data-act="tthick" title="Thicker lines">+</button>
+         <span class="abl">Text</span><button data-act="tsmall" title="Smaller text">A−</button><button data-act="tbig" title="Bigger text">A+</button>
+         <div class="brk"></div><button data-act="tcol+" title="Add a column on the right">+ Column</button><button data-act="trow+" title="Add a row at the bottom">+ Row</button>
+         ${cur ? `<button data-act="tcol-" class="danger" title="Delete the column you last typed in">Delete column ${cur.c + 1}</button><button data-act="trow-" class="danger" title="Delete the row you last typed in">Delete row ${cur.r + 1}</button>` : ''}
+         <div class="brk"></div><button data-act="dup">Duplicate</button><button data-act="delete" class="danger">Delete table</button>`;
   } else if (sel && sel.kind === 'shape') {
     const sh = selItem();
     key = 'shape' + JSON.stringify(strip(sh));
@@ -1968,6 +1997,23 @@ $('#actionBar').addEventListener('click', e => {
   const it = selItem(); if (!it) return;
   const before = [snap(sel.kind, it)];
   const change = fn => { const after = { ...strip(it) }; fn(after); commit({ type:'objs', before, after:[{ kind:sel.kind, id:it.id, data:after }] }); };
+  if (sel.kind === 'table') {
+    const LW = [0.5, 1, 1.5, 2, 3, 4, 6, 8, 12], cur = tblCur.get(it.id), ed = cellEdit && { r: cellEdit.r, c: cellEdit.c };
+    const again = t => { if (ed && t) startCellEdit(t, Math.min(ed.r, t.rh.length - 1), Math.min(ed.c, t.cw.length - 1)); };
+    if (act === 'dup') { if (cellEdit) endCellEdit(); return duplicateSelection(); }
+    if (act === 'delete') { if (cellEdit) endCellEdit(); const t = findItem('table', it.id); commit({ type:'objs', before:[snap('table', t)], after:[{ kind:'table', id:t.id, data:null }] }); setSel(null); return; }
+    if (cellEdit) endCellEdit();
+    const t = findItem('table', it.id); let nt = null;
+    if (act === 'tline') nt = tableChange(t, o => { o.line = b.dataset.c; });
+    else if (act === 'tthin' || act === 'tthick') { const i = LW.findIndex(v => v >= (t.lw || 2)); nt = tableChange(t, o => { o.lw = LW[Math.max(0, Math.min(LW.length - 1, (i < 0 ? 3 : i) + (act === 'tthick' ? 1 : -1)))]; }); }
+    else if (act === 'tsmall' || act === 'tbig') nt = tableChange(t, o => { o.size = Math.max(8, Math.min(120, Math.round(o.size * (act === 'tbig' ? 1.15 : 1 / 1.15)))); });
+    else if (act === 'tcol+') nt = tableInsert(t, 'col', t.cw.length);
+    else if (act === 'trow+') nt = tableInsert(t, 'row', t.rh.length);
+    else if (act === 'tcol-' && cur) nt = tableDelete(t, 'col', cur.c);
+    else if (act === 'trow-' && cur) nt = tableDelete(t, 'row', cur.r);
+    again(nt); updateSelUI();
+    return;
+  }
   if (sel.kind === 'shape') {
     if (act === 'dup') return duplicateSelection();
     if (act === 'sstroke') { app.shapeStroke = b.dataset.c; saveApp(); return change(o => { o.stroke = b.dataset.c; }); }
@@ -2601,6 +2647,373 @@ function openShapeMenu(anchor) {
   pop.querySelector('#smInk').onchange = e => { app.inkShape = e.target.checked; saveApp(); toast(app.inkShape ? 'Ink to shape on: big freehand shapes become neat ones' : 'Ink to shape off'); };
 }
 const fmt = v => Math.round(v * 10) / 10;
+/* ----- Tables -----
+   A table is { id, x, y, w, h, cw:[column widths], rh:[row heights], cells:{ "row,col": text }, line, lw, size, font }.
+   Everything is in notebook units. w and h are kept equal to the sums of cw and rh, so the rest of Slate can
+   treat a table like a picture (move, select, lasso, copy). Arrays and cells are always replaced, never changed
+   in place, so undo snapshots stay intact. Older copies of Slate don't know about tables and simply leave them out. */
+const TBL_MIN_W = 40, TBL_MIN_H = 30;
+let cellEdit = null;              // { t, r, c, ta, before }
+let tablePlus = null;             // { id, axis:'col'|'row', i }: the + shown after tapping a line
+const tblCur = new Map();         // table id -> { r, c }: the cell last typed in, for predictions
+const ckey = (r, c) => r + ',' + c;
+const tsum = a => a.reduce((s, v) => s + v, 0);
+function tblSync(t) { t.w = tsum(t.cw); t.h = tsum(t.rh); return t; }
+function tblColX(t, c) { let x = 0; for (let i = 0; i < c; i++) x += t.cw[i]; return x; }
+function tblRowY(t, r) { let y = 0; for (let i = 0; i < r; i++) y += t.rh[i]; return y; }
+function tblCellAt(t, w) {
+  const lx = w.x - t.x, ly = w.y - t.y;
+  if (lx < 0 || ly < 0 || lx > t.w || ly > t.h) return null;
+  let c = 0, x = 0; while (c < t.cw.length - 1 && x + t.cw[c] < lx) x += t.cw[c++];
+  let r = 0, y = 0; while (r < t.rh.length - 1 && y + t.rh[r] < ly) y += t.rh[r++];
+  return { r, c };
+}
+// A line within tol of the point: { axis, i } where i is the boundary number (0 = left/top edge).
+function tblLineAt(t, w, tol) {
+  const lx = w.x - t.x, ly = w.y - t.y;
+  if (lx < -tol || ly < -tol || lx > t.w + tol || ly > t.h + tol) return null;
+  let best = null, x = 0;
+  for (let i = 0; i <= t.cw.length; i++) { const d = Math.abs(lx - x); if (d < tol && (!best || d < best.d)) best = { axis:'col', i, d }; x += t.cw[i] || 0; }
+  let y = 0;
+  for (let i = 0; i <= t.rh.length; i++) { const d = Math.abs(ly - y); if (d < tol && (!best || d < best.d)) best = { axis:'row', i, d }; y += t.rh[i] || 0; }
+  return best;
+}
+function makeTable(rows, cols, at, cells = {}, widths = null) {
+  const sp = pg.settings.lineSpacing || 30, size = Math.round(sp * TEXT_SCALE);
+  const cw = widths || Array.from({ length: cols }, () => 200), rh = Array.from({ length: rows }, () => sp * 2);
+  const t = { id: uid(), x: 0, y: 0, cw, rh, cells, line: '#111111', lw: 2, size, font: lastFont };
+  tblSync(t);
+  t.x = Math.round(at.x - t.w / 2); t.y = Math.round(at.y - t.h / 2);
+  return t;
+}
+function insertTable(rows, cols) {
+  closePopover(); endEdit();
+  const d = frameDims(), c = toWorld(innerWidth / 2, innerHeight / 2), cell = cellAt(c);
+  const at = cell ? { x: cell.col * d.px + d.fw / 2, y: cell.row * d.py + d.fh / 2 } : c;
+  const t = makeTable(rows, cols, at);
+  commit({ type:'objs', before:[{ kind:'table', id:t.id, data:null }], after:[{ kind:'table', id:t.id, data:t }] });
+  setTool({ type:'select' }); setSel({ kind:'table', id:t.id });
+  startCellEdit(findItem('table', t.id), 0, 0);
+}
+
+/* number and word patterns: 2, 4, 6 → 8, 10 · 3, 6, 12 → 24 · Mon, Tue → Wed · A, B → C */
+const DAY_L = ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'];
+const MONTH_L = ['january','february','march','april','may','june','july','august','september','october','november','december'];
+const WORD_LISTS = [DAY_L, DAY_L.map(d => d.slice(0, 3)), MONTH_L, MONTH_L.map(m => m.slice(0, 3))];
+function caseLike(sample, word) {
+  if (sample === sample.toUpperCase() && sample.length > 1) return word.toUpperCase();
+  if (sample[0] === sample[0].toUpperCase()) return word[0].toUpperCase() + word.slice(1);
+  return word;
+}
+function seqPredict(vals, n) {
+  if (vals.length < 2 || n < 1) return null;
+  if (vals.every(v => /^-?\d+(\.\d+)?$/.test(v))) {
+    const x = vals.map(Number), dec = Math.max(...vals.map(v => (v.split('.')[1] || '').length));
+    const d = x[1] - x[0], eq = (a, b) => Math.abs(a - b) < 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
+    if (x.every((v, i) => i === 0 || eq(v - x[i - 1], d))) {
+      if (d === 0) return null;
+      return Array.from({ length: n }, (_, k) => (x[x.length - 1] + d * (k + 1)).toFixed(dec));
+    }
+    if (x.length >= 3 && x.every(v => v !== 0)) {
+      const q = x[1] / x[0];
+      if (q !== 1 && x.every((v, i) => i === 0 || eq(v / x[i - 1], q))) {
+        const out = []; let v = x[x.length - 1];
+        for (let k = 0; k < n; k++) { v *= q; if (!isFinite(v) || Math.abs(v) > 1e15) break; out.push(String(Number(v.toPrecision(12)))); }
+        return out.length ? out : null;
+      }
+    }
+    return null;
+  }
+  const low = vals.map(v => v.toLowerCase());
+  for (const L of WORD_LISTS) {
+    const idx = low.map(v => L.indexOf(v));
+    if (idx.some(i => i < 0)) continue;
+    const st = ((idx[1] - idx[0]) % L.length + L.length) % L.length;
+    if (!st || !idx.every((v, i) => i === 0 || ((v - idx[i - 1]) % L.length + L.length) % L.length === st)) continue;
+    return Array.from({ length: n }, (_, k) => caseLike(vals[vals.length - 1], L[(idx[idx.length - 1] + st * (k + 1)) % L.length]));
+  }
+  if (vals.every(v => /^[a-z]$/i.test(v))) {
+    const code = vals.map(v => v.charCodeAt(0)), st = code[1] - code[0];
+    if (st && code.every((v, i) => i === 0 || v - code[i - 1] === st) && vals.every(v => (v === v.toUpperCase()) === (vals[0] === vals[0].toUpperCase()))) {
+      const out = [], top = vals[0] === vals[0].toUpperCase() ? [65, 90] : [97, 122];
+      for (let k = 1; k <= n; k++) { const c = code[code.length - 1] + st * k; if (c < top[0] || c > top[1]) break; out.push(String.fromCharCode(c)); }
+      return out.length ? out : null;
+    }
+  }
+  return null;
+}
+// Grey suggestions for the empty cells after a run of values, along the row and down the column of the
+// cell being typed in. Returns a Map of "r,c" -> text.
+function tblLinePreds(vals) {             // vals: texts along a line; predictions for the empty tail
+  let L = vals.length - 1; while (L >= 0 && !vals[L]) L--;
+  if (L < 1 || L >= vals.length - 1) return null;
+  let S = L; while (S > 0 && vals[S - 1]) S--;
+  for (let k = L - S + 1; k >= 2; k--) {                 // longest run that makes a pattern (skips a heading)
+    const p = seqPredict(vals.slice(L - k + 1, L + 1), vals.length - 1 - L);
+    if (p) return { from: L + 1, vals: p };
+  }
+  return null;
+}
+function tblPreds(t) {
+  const out = new Map();
+  const cur = cellEdit && cellEdit.t.id === t.id ? { r: cellEdit.r, c: cellEdit.c } : (sel && sel.kind === 'table' && sel.id === t.id ? tblCur.get(t.id) : null);
+  if (!cur) return out;
+  const val = (r, c) => (cellEdit && cellEdit.t.id === t.id && r === cellEdit.r && c === cellEdit.c ? cellEdit.ta.innerText.replace(/\n$/, '') : (t.cells[ckey(r, c)] || '')).trim();
+  const row = tblLinePreds(t.cw.map((_, c) => val(cur.r, c)));
+  if (row) row.vals.forEach((v, k) => out.set(ckey(cur.r, row.from + k), v));
+  const col = tblLinePreds(t.rh.map((_, r) => val(r, cur.c)));
+  if (col) col.vals.forEach((v, k) => out.set(ckey(col.from + k, cur.c), v));
+  return out;
+}
+function tableHTML(t) {
+  const lw = t.lw || 2, col = inkCol(t.line || '#111111'), half = lw / 2;
+  let lines = '', x = 0;
+  for (let i = 0; i <= t.cw.length; i++) { lines += `<line x1="${fmt(x)}" y1="${-half}" x2="${fmt(x)}" y2="${fmt(t.h + half)}"/>`; x += t.cw[i] || 0; }
+  let y = 0;
+  for (let i = 0; i <= t.rh.length; i++) { lines += `<line x1="${-half}" y1="${fmt(y)}" x2="${fmt(t.w + half)}" y2="${fmt(y)}"/>`; y += t.rh[i] || 0; }
+  const preds = tblPreds(t), lh = t.size * 1.3, fam = fontCSS(t).replace(/"/g, "'"), ink = inkCol('#111111');
+  let cells = '';
+  y = 0;
+  for (let r = 0; r < t.rh.length; r++) {
+    x = 0;
+    const pad = Math.max(4, (t.rh[r] - lh) / 2);
+    for (let c = 0; c < t.cw.length; c++) {
+      const k = ckey(r, c), v = t.cells[k], p = !v && preds.get(k);
+      if ((v || p) && !(cellEdit && cellEdit.t.id === t.id && cellEdit.r === r && cellEdit.c === c))
+        cells += `<div class="tc${p ? ' pred' : ''}" style="left:${fmt(x)}px;top:${fmt(y)}px;width:${fmt(t.cw[c])}px;height:${fmt(t.rh[r])}px;padding-top:${fmt(pad)}px;line-height:${fmt(lh)}px;${p ? '' : 'color:' + ink}">${esc(v || p)}</div>`;
+      x += t.cw[c];
+    }
+    y += t.rh[r];
+  }
+  return `<svg width="${fmt(t.w)}" height="${fmt(t.h)}" style="overflow:visible;position:absolute;left:0;top:0" fill="none" stroke="${col}" stroke-width="${lw}" stroke-linecap="square">${lines}</svg>`
+       + `<div style="font-size:${t.size}px;font-family:${fam}">${cells}</div>`;
+}
+const refreshTable = t => { if (t) { placeEl('table', t); updateSelUI(); } };
+
+/* typing in cells */
+function startCellEdit(t, r, c) {
+  if (!t) return;
+  if (cellEdit && cellEdit.t !== t) endCellEdit();
+  if (editing || cardEdit) endEdit();
+  r = Math.max(0, Math.min(t.rh.length - 1, r)); c = Math.max(0, Math.min(t.cw.length - 1, c));
+  if (!cellEdit) {
+    const ta = document.createElement('div');
+    ta.className = 'tc-edit'; ta.spellcheck = true; ta.setAttribute('contenteditable', 'plaintext-only');
+    editLayer.appendChild(ta);
+    cellEdit = { t, r, c, ta, before: JSON.parse(JSON.stringify(strip(t))) };
+    ta.addEventListener('input', () => { growRow(); refreshTable(cellEdit && cellEdit.t); });
+    ta.addEventListener('keydown', cellKey);
+    ta.addEventListener('paste', e => {
+      const g = clipGrid(e.clipboardData);
+      if (g && (g.length > 1 || g[0].length > 1)) { e.preventDefault(); pasteGridAt(g); }
+    });
+    ta.addEventListener('blur', () => setTimeout(() => {
+      const a = document.activeElement;
+      if (cellEdit && cellEdit.ta === ta && a !== ta && !(a && a.closest && a.closest('#actionBar'))) endCellEdit();
+    }, 0));
+  } else saveCell();
+  cellEdit.r = r; cellEdit.c = c; tblCur.set(t.id, { r, c });
+  if (!sel || sel.id !== t.id) sel = { kind:'table', id:t.id };
+  tablePlus = null;
+  placeCellEditor();
+  cellEdit.ta.textContent = t.cells[ckey(r, c)] || '';
+  refreshTable(t);
+  cellEdit.ta.focus({ preventScroll:true });
+  const s = getSelection(), rg = document.createRange(); rg.selectNodeContents(cellEdit.ta); rg.collapse(false); s.removeAllRanges(); s.addRange(rg);
+}
+function placeCellEditor() {
+  const { t, r, c, ta } = cellEdit, lh = t.size * 1.3;
+  Object.assign(ta.style, { left: (t.x + tblColX(t, c)) + 'px', top: (t.y + tblRowY(t, r)) + 'px', width: t.cw[c] + 'px', minHeight: t.rh[r] + 'px',
+    fontSize: t.size + 'px', lineHeight: lh + 'px', fontFamily: fontCSS(t), color: inkCol('#111111'), paddingTop: Math.max(4, (t.rh[r] - lh) / 2) + 'px' });
+}
+function saveCell() {
+  const { t, r, c, ta } = cellEdit, v = ta.innerText.replace(/\n+$/, ''), k = ckey(r, c);
+  if ((t.cells[k] || '') === v) return;
+  const cells = { ...t.cells }; if (v) cells[k] = v; else delete cells[k];
+  t.cells = cells;
+}
+function growRow() {                       // a cell with several lines makes its row taller
+  if (!cellEdit) return;
+  const { t, r, ta } = cellEdit, need = Math.ceil(ta.scrollHeight);
+  if (need > t.rh[r] + 1) { t.rh = t.rh.map((h, i) => i === r ? need : h); tblSync(t); placeCellEditor(); }
+}
+function endCellEdit() {
+  if (!cellEdit) return;
+  saveCell();
+  const { t, ta, before } = cellEdit;
+  cellEdit = null; ta.remove();
+  const after = strip(t);
+  if (JSON.stringify(before) !== JSON.stringify(after)) {
+    Object.assign(t, before);
+    commit({ type:'objs', before:[{ kind:'table', id:t.id, data:before }], after:[{ kind:'table', id:t.id, data:after }] });
+  } else { refreshTable(t); }
+}
+function acceptPreds() {                   // Tab: the grey suggestions become real
+  const { t } = cellEdit, p = tblPreds(t);
+  saveCell();
+  if (!p.size) return false;
+  const cells = { ...t.cells }; for (const [k, v] of p) if (!cells[k]) cells[k] = v;
+  t.cells = cells; refreshTable(t);
+  return true;
+}
+function cellKey(e) {
+  const ce = cellEdit; if (!ce) return;
+  const { t, r, c, ta } = ce;
+  const s = getSelection(), len = ta.innerText.replace(/\n$/, '').length;
+  let off = 0;
+  if (s.rangeCount) { const pre = document.createRange(); pre.selectNodeContents(ta); pre.setEnd(s.getRangeAt(0).startContainer, s.getRangeAt(0).startOffset); off = pre.toString().length; }
+  const go = (nr, nc) => { e.preventDefault(); startCellEdit(t, nr, nc); };
+  if (e.key === 'Escape') { e.preventDefault(); endCellEdit(); updateSelUI(); }
+  else if (e.key === 'Tab') {
+    e.preventDefault();
+    if (!e.shiftKey && acceptPreds()) { startCellEdit(t, r, c); toast('Filled in'); }
+    else if (e.shiftKey) { if (c > 0) go(r, c - 1); else if (r > 0) go(r - 1, t.cw.length - 1); }
+    else if (c < t.cw.length - 1) go(r, c + 1); else if (r < t.rh.length - 1) go(r + 1, 0);
+  }
+  else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (r < t.rh.length - 1) go(r + 1, c); else { endCellEdit(); updateSelUI(); } }
+  else if (e.key === 'ArrowUp' && r > 0 && !ta.innerText.slice(0, off).includes('\n')) go(r - 1, c);
+  else if (e.key === 'ArrowDown' && r < t.rh.length - 1 && !ta.innerText.slice(off).replace(/\n$/, '').includes('\n')) go(r + 1, c);
+  else if (e.key === 'ArrowLeft' && c > 0 && off === 0 && s.isCollapsed) go(r, c - 1);
+  else if (e.key === 'ArrowRight' && c < t.cw.length - 1 && off >= len && s.isCollapsed) go(r, c + 1);
+  e.stopPropagation();
+}
+
+/* rows and columns */
+function tableChange(t, fn) {
+  const before = JSON.parse(JSON.stringify(strip(t))), after = JSON.parse(JSON.stringify(before));
+  fn(after); tblSync(after);
+  commit({ type:'objs', before:[{ kind:'table', id:t.id, data:before }], after:[{ kind:'table', id:t.id, data:after }] });
+  return findItem('table', t.id);
+}
+function shiftCells(cells, axis, at, by) {         // move cells at/after a row or column along by ±1
+  const out = {};
+  for (const [k, v] of Object.entries(cells)) {
+    let [r, c] = k.split(',').map(Number);
+    const n = axis === 'row' ? r : c;
+    if (by < 0 && n === at) continue;              // the deleted one
+    if (n >= at + (by < 0 ? 1 : 0)) { if (axis === 'row') r += by; else c += by; }
+    out[ckey(r, c)] = v;
+  }
+  return out;
+}
+function tableInsert(t, axis, i) {
+  if (cellEdit) endCellEdit();
+  t = findItem('table', t.id);
+  return tableChange(t, o => {
+    if (axis === 'col') { const w = o.cw[Math.min(i, o.cw.length - 1)] || 200; o.cw.splice(i, 0, w); }
+    else { const h = o.rh[Math.min(i, o.rh.length - 1)] || 60; o.rh.splice(i, 0, h); }
+    o.cells = shiftCells(o.cells, axis === 'col' ? 'col' : 'row', i, 1);
+  });
+}
+function tableDelete(t, axis, i) {
+  if (cellEdit) endCellEdit();
+  t = findItem('table', t.id);
+  if ((axis === 'col' ? t.cw : t.rh).length <= 1) return toast(axis === 'col' ? 'A table needs at least one column' : 'A table needs at least one row');
+  tblCur.delete(t.id);
+  return tableChange(t, o => { (axis === 'col' ? o.cw : o.rh).splice(i, 1); o.cells = shiftCells(o.cells, axis, i, -1); });
+}
+
+/* pointer: called from the Select tool when a table is already selected */
+function tableDown(e, w, t) {
+  const tol = (e.pointerType === 'touch' ? 14 : 7) / cam.z;
+  const ln = tblLineAt(t, w, tol);
+  if (ln) {
+    active.sub = ln.axis === 'col' ? 'tcol' : 'trow'; active.item = t; active.ti = ln.i; active.w0 = w;
+    active.before = JSON.parse(JSON.stringify(strip(t)));
+    return true;
+  }
+  const cell = tblCellAt(t, w);
+  if (cell) { active.sub = 'tcell'; active.item = t; active.cell = cell; active.w0 = w; active.ox = t.x; active.oy = t.y; return true; }
+  return false;
+}
+function tableDrag(e, w) {                // dragging a line resizes the column to its left / the row above
+  const t = active.item, i = active.ti, b = active.before;
+  if (!active.moved || i === 0) return;
+  if (active.sub === 'tcol') t.cw = b.cw.map((v, k) => k === i - 1 ? Math.max(TBL_MIN_W, v + (w.x - active.w0.x)) : v);
+  else t.rh = b.rh.map((v, k) => k === i - 1 ? Math.max(TBL_MIN_H, v + (w.y - active.w0.y)) : v);
+  tblSync(t); refreshTable(t);
+}
+function tableUp(a) {
+  const t = a.item;
+  if (a.sub === 'tcell') { if (!a.moved) startCellEdit(t, a.cell.r, a.cell.c); return; }
+  if (a.moved && a.ti > 0) {
+    const after = strip(t); Object.assign(t, a.before);
+    commit({ type:'objs', before:[{ kind:'table', id:t.id, data:a.before }], after:[{ kind:'table', id:t.id, data:after }] });
+  } else { tablePlus = { id: t.id, axis: a.sub === 'tcol' ? 'col' : 'row', i: a.ti, at: a.sub === 'tcol' ? a.w0.y - t.y : a.w0.x - t.x }; updateSelUI(); }
+}
+// The + after tapping a line: adds a column (or row) at that line.
+function drawTablePlus() {
+  if (!tablePlus || !sel || sel.kind !== 'table' || sel.id !== tablePlus.id) { tablePlus = null; return; }
+  const t = selItem(); if (!t) return;
+  const { axis, i } = tablePlus, at = Math.max(0, Math.min(axis === 'col' ? t.h : t.w, tablePlus.at || 0));
+  // the + sits on the line where it was tapped (clear of the toolbar above the table)
+  const p = axis === 'col' ? toScreen(t.x + tblColX(t, i), t.y + at) : toScreen(t.x + at, t.y + tblRowY(t, i));
+  const b = document.createElement('button');
+  b.className = 'tbl-plus'; b.textContent = '+'; b.title = axis === 'col' ? 'Add a column here' : 'Add a row here';
+  b.style.left = (p.x - 15) + 'px'; b.style.top = (p.y - 15) + 'px';
+  b.addEventListener('pointerdown', ev => { ev.preventDefault(); ev.stopPropagation(); const tt = tableInsert(t, axis, i); tablePlus = { ...tablePlus, id: tt.id, i: i + 1 }; updateSelUI(); });
+  uiLayer.appendChild(b);
+}
+
+/* the Table button: pick a size from a grid */
+function openTableMenu(anchor) {
+  closePopover();
+  const R = 8, C = 10;
+  const pop = document.createElement('div'); pop.className = 'popover panel'; pop.id = 'tableMenu';
+  pop.innerHTML = `<b style="font-size:14px">Table</b><div class="tg" style="grid-template-columns:repeat(${C},22px)">${
+    Array.from({ length: R * C }, (_, k) => `<span data-r="${Math.floor(k / C) + 1}" data-c="${k % C + 1}"></span>`).join('')}</div>
+    <div class="sm-note" id="tgSize">Choose the size</div>
+    <div class="sm-note" style="margin-top:-4px">Tap a line in the table for a + to add rows and columns. Drag a line to resize. Type 2, 4, 6 and Tab fills in the rest.</div>`;
+  document.body.appendChild(pop); popover = pop;
+  const r = anchor.getBoundingClientRect();
+  pop.style.left = (r.right + 10) + 'px';
+  pop.style.top = Math.max(10, Math.min(innerHeight - pop.offsetHeight - 10, r.top - 30)) + 'px';
+  const hi = (rr, cc) => { pop.querySelectorAll('.tg span').forEach(s => s.classList.toggle('on', +s.dataset.r <= rr && +s.dataset.c <= cc)); pop.querySelector('#tgSize').textContent = rr && cc ? `${cc} across × ${rr} down` : 'Choose the size'; };
+  pop.querySelector('.tg').addEventListener('pointermove', e => { const s = e.target.closest('span'); if (s) hi(+s.dataset.r, +s.dataset.c); });
+  pop.querySelector('.tg').addEventListener('click', e => { const s = e.target.closest('span'); if (s) insertTable(+s.dataset.r, +s.dataset.c); });
+}
+
+/* pasting a table from Excel or Word */
+function clipGrid(cd) {
+  if (!cd) return null;
+  const html = cd.getData('text/html') || '';
+  if (/<table/i.test(html)) {
+    const doc = new DOMParser().parseFromString(html, 'text/html'), tb = doc.querySelector('table');
+    if (tb) {
+      const rows = [...tb.querySelectorAll('tr')].map(tr => [...tr.querySelectorAll('td,th')].map(td => td.textContent.replace(/\s+/g, ' ').trim()));
+      const g = rows.filter(r => r.length);
+      if (g.length) return g;
+    }
+  }
+  const txt = (cd.getData('text/plain') || '').replace(/\r\n?/g, '\n').replace(/\n+$/, '');
+  if (!txt.includes('\t')) return null;
+  return txt.split('\n').map(l => l.split('\t').map(s => s.trim()));
+}
+function gridToTable(g, at) {
+  const cols = Math.max(...g.map(r => r.length)), cells = {}, sz = Math.round((pg.settings.lineSpacing || 30) * TEXT_SCALE);
+  g.forEach((row, r) => row.forEach((v, c) => { if (v) cells[ckey(r, c)] = v; }));
+  const widths = Array.from({ length: cols }, (_, c) => Math.round(Math.min(420, Math.max(110, Math.max(...g.map(r => (r[c] || '').length)) * sz * 0.58 + 30))));
+  return makeTable(g.length, cols, at, cells, widths);
+}
+function pasteTable(g) {
+  const t = gridToTable(g, pasteSpot());
+  t.x += Math.round(t.w / 2); t.y += Math.round(t.h / 2);                 // top-left where the pointer is
+  commit({ type:'objs', before:[{ kind:'table', id:t.id, data:null }], after:[{ kind:'table', id:t.id, data:t }] });
+  setTool({ type:'select' }); setSel({ kind:'table', id:t.id });
+  toast(`Table pasted: ${t.cw.length} across × ${t.rh.length} down`);
+}
+function pasteGridAt(g) {                  // pasting while typing in a cell fills from that cell, growing the table
+  const { t, r, c } = cellEdit; saveCell();
+  const needC = c + Math.max(...g.map(x => x.length)), needR = r + g.length;
+  const cells = { ...t.cells };
+  g.forEach((row, i) => row.forEach((v, j) => { const k = ckey(r + i, c + j); if (v) cells[k] = v; else delete cells[k]; }));
+  t.cells = cells;
+  if (needC > t.cw.length) t.cw = t.cw.concat(Array(needC - t.cw.length).fill(t.cw[t.cw.length - 1] || 200));
+  if (needR > t.rh.length) t.rh = t.rh.concat(Array(needR - t.rh.length).fill(t.rh[t.rh.length - 1] || 60));
+  tblSync(t); syncObjects(); startCellEdit(t, r, c);
+}
+const TABLE_ICON = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="1.5"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 4.5v15M15 4.5v15"/></svg>';
+
 function arrowHead(x1, y1, x2, y2, L) {               // an open "V" at (x2, y2), pointing away from (x1, y1)
   const a = Math.atan2(y2 - y1, x2 - x1), s = 0.45;
   return `M${fmt(x2 - L * Math.cos(a - s))} ${fmt(y2 - L * Math.sin(a - s))}L${fmt(x2)} ${fmt(y2)}L${fmt(x2 - L * Math.cos(a + s))} ${fmt(y2 - L * Math.sin(a + s))}`;
@@ -3266,6 +3679,7 @@ function addRevealCard() {
 }
 
 function endEdit() {
+  if (cellEdit) endCellEdit();
   if (cardEdit) finishCardEdit();
   if (!editing) return;
   const { t, ta, isNew, before } = editing;
@@ -3341,6 +3755,10 @@ document.addEventListener('paste', e => {
   // Copying from Word, PowerPoint or Excel puts the words AND a picture of them on the clipboard: paste the words.
   // Ctrl+Shift+V pastes the picture instead. A screenshot (a picture with no words) still pastes as a picture.
   const words = (cd.getData('text/plain') || '').replace(/\r\n?/g, '\n');
+  if (!pasteAsPicture && !cardEdit && !cellEdit && !(clip && words === clip.marker)) {
+    const g = clipGrid(cd);
+    if (g && (g.length > 1 || (g[0] && g[0].length > 1))) { e.preventDefault(); pasteTable(g); return; }
+  }
   if (files.length && words.trim() && !pasteAsPicture && !(clip && words === clip.marker) && !cardEdit && !(sel && sel.kind === 'card')) {
     e.preventDefault(); createTextAt(pasteSpot(), words.replace(/\s+$/, '')); return;
   }
@@ -3464,6 +3882,8 @@ function selectDown(e) {
     active.sub = 'resize'; active.item = it; active.before = strip(it); active.w0 = w;
     return;
   }
+  if (sel && sel.kind === 'table' && !(hp && Math.hypot(e.clientX - hp.x, e.clientY - hp.y) < 16)) { const t = selItem(); if (t && tableDown(e, w, t)) return; }
+  tablePlus = null;
   let hit = hitObject(w, false);
   const dbl = lastTap && now - lastTap.t < 450 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 20;
   lastTap = { t: now, x: e.clientX, y: e.clientY };
@@ -3487,9 +3907,19 @@ function selectDown(e) {
 function selectMove(e) {
   const w = toWorld(e.clientX, e.clientY), dist = Math.hypot(e.clientX - active.sx, e.clientY - active.sy);
   if (dist > 4) active.moved = true;
-  if (active.sub === 'move' && active.moved) {
+  if (active.sub === 'tcell' && active.moved) { if (cellEdit) endCellEdit(); active.sub = 'move'; active.kind = 'table'; }
+  if ((active.sub === 'tcol' || active.sub === 'trow')) { tableDrag(e, w); return; }
+  if (active.sub === 'move' && active.moved && active.kind === 'table') {          // tables move freely (no snapping)
+    active.item.x = active.ox + (w.x - active.w0.x); active.item.y = active.oy + (w.y - active.w0.y);
+    placeEl('table', active.item); if (cellEdit) placeCellEditor(); updateSelUI();
+  } else if (active.sub === 'move' && active.moved) {
     snapPlace(active.kind, active.item, active.ox + (w.x - active.w0.x), active.oy + (w.y - active.w0.y), active, e);
     placeEl(active.kind, active.item); updateSelUI();
+  } else if (active.sub === 'resize' && sel.kind === 'table') {
+    const it = active.item, b = active.before;
+    const fx = Math.max(0.2, (b.w + (w.x - active.w0.x)) / b.w), fy = e.shiftKey ? fx : Math.max(0.2, (b.h + (w.y - active.w0.y)) / b.h);
+    it.cw = b.cw.map(v => Math.max(TBL_MIN_W, v * fx)); it.rh = b.rh.map(v => Math.max(TBL_MIN_H, v * fy)); tblSync(it);
+    placeEl('table', it); updateSelUI();
   } else if (active.sub === 'resize' && sel.kind === 'shape') {
     const it = active.item, b = active.before;
     let nw = Math.max(b.w ? 6 : 0, b.w + (w.x - active.w0.x)), nh = Math.max(b.h ? 6 : 0, b.h + (w.y - active.w0.y));
@@ -3521,6 +3951,7 @@ function selectMove(e) {
 }
 function selectUp(a) {
   clearGuides();
+  if (a.sub === 'tcell' || a.sub === 'tcol' || a.sub === 'trow') { tableUp(a); return; }
   if (a.sub === 'move' && a.moved) {
     const it = a.item, dx = it.x - a.ox, dy = it.y - a.oy;
     translateItem(a.kind, it, -dx, -dy);
@@ -3585,6 +4016,7 @@ function lassoSelect(P) {
   for (const k of pg.cards) { const b = itemBox('card', k); if (pointInPoly((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, P)) items.push({ kind:'card', id:k.id }); }
   for (const im of pg.images) { if (im.bg) continue; if (pointInPoly(im.x + im.w / 2, im.y + im.h / 2, P)) items.push({ kind:'image', id:im.id }); }
   for (const sh of (pg.shapes || [])) if (pointInPoly(sh.x + sh.w / 2, sh.y + sh.h / 2, P)) items.push({ kind:'shape', id:sh.id });
+  for (const tb of (pg.tables || [])) if (pointInPoly(tb.x + tb.w / 2, tb.y + tb.h / 2, P)) items.push({ kind:'table', id:tb.id });
   setSel(items.length ? { kind:'multi', items } : null);
 }
 function moveGroup(dx, dy) {
@@ -3608,7 +4040,8 @@ function groupScaleTo(w) {
       it.size = o.size * f; geomCache.delete(it);
     } else {
       it.x = b.x0 + (o.x - b.x0) * f; it.y = b.y0 + (o.y - b.y0) * f; it.w = o.w * f;
-      if (kind === 'image' || kind === 'shape') it.h = o.h * f; else if (kind === 'card') it.size = o.size * f; else { it.size = o.size * f; it.lh = o.lh * f; it.auto = false; }
+      if (kind === 'table') { it.cw = o.cw.map(v => v * f); it.rh = o.rh.map(v => v * f); it.size = o.size * f; tblSync(it); }
+      else if (kind === 'image' || kind === 'shape') it.h = o.h * f; else if (kind === 'card') it.size = o.size * f; else { it.size = o.size * f; it.lh = o.lh * f; it.auto = false; }
       placeEl(kind, it);
     }
   }
@@ -3645,6 +4078,7 @@ function recolourSelection(colour) {
     if (kind === 'stroke') strokes.push({ id: it.id, before: { color: it.color }, after: { color: colour } });
     else if (kind === 'text') { before.push(snap('text', it)); after.push({ kind:'text', id:it.id, data:{ ...strip(it), color: colour } }); }
     else if (kind === 'shape') { before.push(snap('shape', it)); after.push({ kind:'shape', id:it.id, data:{ ...strip(it), stroke: colour } }); }
+    else if (kind === 'table') { before.push(snap('table', it)); after.push({ kind:'table', id:it.id, data:{ ...strip(it), line: colour } }); }
   }
   const actions = [];
   if (strokes.length) actions.push({ type:'strokeset', items: strokes });
@@ -3654,7 +4088,7 @@ function recolourSelection(colour) {
 function selectAll() {
   setTool({ type:'select' });
   const items = [ ...pg.strokes.map(x => ({ kind:'stroke', id:x.id })), ...pg.texts.map(x => ({ kind:'text', id:x.id })), ...pg.cards.map(x => ({ kind:'card', id:x.id })),
-                  ...pg.images.filter(x => !x.bg).map(x => ({ kind:'image', id:x.id })), ...(pg.shapes || []).map(x => ({ kind:'shape', id:x.id })) ];
+                  ...pg.images.filter(x => !x.bg).map(x => ({ kind:'image', id:x.id })), ...(pg.shapes || []).map(x => ({ kind:'shape', id:x.id })), ...(pg.tables || []).map(x => ({ kind:'table', id:x.id })) ];
   setSel(items.length ? { kind:'multi', items } : null);
 }
 
@@ -3710,6 +4144,7 @@ function textDown(e) {
   const w = toWorld(e.clientX, e.clientY);
   const hit = hitObject(w, false);
   if (hit && hit.kind === 'card') { active = null; startCardEdit(hit.it, false); return; }
+  if (hit && hit.kind === 'table') { const c = tblCellAt(hit.it, w); active = null; if (c) { setSel({ kind:'table', id: hit.it.id }); startCellEdit(hit.it, c.r, c.c); } return; }
   if (hit && hit.kind === 'text') { active.item = hit.it; active.w0 = w; active.ox = hit.it.x; active.oy = hit.it.y; }
   else { active = null; createTextAt(w); }
 }
@@ -4373,6 +4808,7 @@ function renderToolbar() {
            ${t('text', 'text', 'Type (T)')}
            <button class="tb" id="tCard" title="Add a reveal card: question with a hidden answer">${icon('reveal')}</button>
            <button class="tb ${tool.type === 'shape' ? 'active' : ''}" id="tShape" title="Shapes, lines, arrows and axes">${shapeIcon(tool.type === 'shape' ? tool.shape : (app.lastShape || 'rect'), 22)}</button>
+           <button class="tb" id="tTable" title="Insert a table">${TABLE_ICON}</button>
            ${t('eraser', app.eraseMode === 'brush' ? 'eraserBrush' : 'eraser', (app.eraseMode === 'brush' ? 'Brush eraser' : 'Stroke eraser') + ' (E): click again to switch between stroke and brush')}<div class="sep"></div>`;
   nb.pens.forEach((p, i) => {
     const on = tool.type === 'pen' && tool.penId === p.id;
@@ -4427,6 +4863,7 @@ $('#toolbar').addEventListener('click', e => {
   if (b.id === 'tFit') return fitAll();
   if (b.id === 'tCard') return addRevealCard();
   if (b.id === 'tShape') return openShapeMenu(b);
+  if (b.id === 'tTable') return openTableMenu(b);
   if (b.id === 'tImage') return $('#imageInput').click();
   if (b.id === 'tBooklet') return $('#bookletInput').click();
   if (b.id === 'tRuler') return toggleRuler();
@@ -4893,7 +5330,7 @@ async function readBackup() {
 const pageCache = new WeakMap(), assetCache = new Map();
 let editGen = 0;
 const noH = (k, v) => k === '_h' ? undefined : v;
-function pageFP(p) { return p.title + '|' + p.seq + '|' + p.strokes.length + '|' + p.texts.length + '|' + p.images.length + '|' + (p.cards || []).length + '|' + (p.shapes || []).length; }
+function pageFP(p) { return p.title + '|' + p.seq + '|' + p.strokes.length + '|' + p.texts.length + '|' + p.images.length + '|' + (p.cards || []).length + '|' + (p.shapes || []).length + '|' + (p.tables || []).length; }
 function pageJSON(p) {
   const strokes = p.strokes.map(k => { const { pts, _h, ...r } = k; r.pz = packPts(pts); return r; });
   return JSON.stringify({ ...p, strokes }, noH);
