@@ -62,7 +62,7 @@
   .selbox { position:absolute; border:1.5px solid var(--accent); border-radius:2px; }
   .selbox.cell { border-width:3px; background:rgba(37,99,235,.05); }
   .selbox.locked { border-style:dashed; }
-  .tbl { position:absolute; }
+  .tbl { position:absolute; background:var(--rc-bg, #fff); box-shadow:0 12px 34px rgba(20,25,40,.18), 0 3px 9px rgba(20,25,40,.12); }   /* solid, so ruled lines don't show through */
   .tbl .tc { position:absolute; box-sizing:border-box; padding-left:.45em; padding-right:.45em; white-space:pre-wrap; overflow:hidden; overflow-wrap:anywhere; }
   .tbl .tc.pred { color:#9aa0a6; }
   .tc-edit { position:absolute; box-sizing:border-box; padding-left:.45em; padding-right:.45em; white-space:pre-wrap; overflow-wrap:anywhere; outline:2.5px solid var(--accent); outline-offset:-1px; background:var(--card, #fff); z-index:3; cursor:text; }
@@ -2766,11 +2766,12 @@ function tblPreds(t) {
   return out;
 }
 function tableHTML(t) {
-  const lw = t.lw || 2, col = inkCol(t.line || '#111111'), half = lw / 2;
-  let lines = '', x = 0;
-  for (let i = 0; i <= t.cw.length; i++) { lines += `<line x1="${fmt(x)}" y1="${-half}" x2="${fmt(x)}" y2="${fmt(t.h + half)}"/>`; x += t.cw[i] || 0; }
+  // the outside is one rectangle (clean corners); the inner lines stop exactly at it
+  const lw = t.lw || 2, col = inkCol(t.line || '#111111');
+  let lines = `<rect x="0" y="0" width="${fmt(t.w)}" height="${fmt(t.h)}"/>`, x = 0;
+  for (let i = 1; i < t.cw.length; i++) { x += t.cw[i - 1]; lines += `<line x1="${fmt(x)}" y1="0" x2="${fmt(x)}" y2="${fmt(t.h)}"/>`; }
   let y = 0;
-  for (let i = 0; i <= t.rh.length; i++) { lines += `<line x1="${-half}" y1="${fmt(y)}" x2="${fmt(t.w + half)}" y2="${fmt(y)}"/>`; y += t.rh[i] || 0; }
+  for (let i = 1; i < t.rh.length; i++) { y += t.rh[i - 1]; lines += `<line x1="0" y1="${fmt(y)}" x2="${fmt(t.w)}" y2="${fmt(y)}"/>`; }
   const preds = tblPreds(t), lh = t.size * 1.3, fam = fontCSS(t).replace(/"/g, "'"), ink = inkCol('#111111');
   let cells = '';
   y = 0;
@@ -2785,7 +2786,7 @@ function tableHTML(t) {
     }
     y += t.rh[r];
   }
-  return `<svg width="${fmt(t.w)}" height="${fmt(t.h)}" style="overflow:visible;position:absolute;left:0;top:0" fill="none" stroke="${col}" stroke-width="${lw}" stroke-linecap="square">${lines}</svg>`
+  return `<svg width="${fmt(t.w)}" height="${fmt(t.h)}" style="overflow:visible;position:absolute;left:0;top:0" fill="none" stroke="${col}" stroke-width="${lw}" stroke-linecap="butt" stroke-linejoin="miter">${lines}</svg>`
        + `<div style="font-size:${t.size}px;font-family:${fam}">${cells}</div>`;
 }
 const refreshTable = t => { if (t) { placeEl('table', t); updateSelUI(); } };
