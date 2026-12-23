@@ -567,7 +567,7 @@ function fillRich(el, t, runs, icons) {
     el.appendChild(sp);
   }
 }
-const HL_ALPHA_LIGHT = 0.38, SMOOTH = 0.5, ERASER_PX = 10, PALM_MS = 350, MINZ = 0.03, MAXZ = 12;
+const HL_ALPHA_LIGHT = 0.38, SMOOTH = 0.5, ERASER_PX = 10, PALM_MS = 1000, MINZ = 0.03, MAXZ = 12;
 const TEXT_SCALE = 0.72;          // font size as a share of the line height
 const SWATCHES = ['#111111','#4b5563','#1d4ed8','#0891b2','#15803d','#65a30d','#7e22ce',
                   '#dc2626','#ea580c','#db2777','#facc15','#f472b6','#86efac','#93c5fd'];
@@ -3330,12 +3330,26 @@ let gesture = null, lastPen = -1e9, spaceDown = false, lastTap = null;
 const pressureOf = ev => ev.pointerType === 'pen' ? Math.max(0.05, ev.pressure || 0) : 0.55;
 const currentPen = () => nb.pens.find(p => p.id === tool.penId) || nb.pens[0];
 
+// Palm rejection. A hand resting on the screen shows up as a large touch, or arrives just before the pen does.
+// Large contacts are ignored, and as soon as the pen is near (even hovering) any finger gesture is called off
+// and, if it only just started, the zoom and scroll it caused are put back.
+const isPalm = e => (e.width || 0) > 38 || (e.height || 0) > 38;
+function penNear() {
+  lastPen = performance.now();
+  if (!gesture || !touches.size) return;
+  if (performance.now() - gesture.t0 < 1500) { cam.z = gesture.z0; cam.x = gesture.X0; cam.y = gesture.Y0; requestRender(); }
+  touches.clear(); gesture = null; fingerTap = null;
+}
+window.addEventListener('pointermove', e => { if (e.pointerType === 'pen') penNear(); }, true);
+window.addEventListener('pointerdown', e => { if (e.pointerType === 'pen') penNear(); }, true);
 function startGesture() {
   const pts = [...touches.values()].slice(0, 2);
   if (!pts.length) { gesture = null; return; }
   const cx = pts.reduce((a, p) => a + p.x, 0) / pts.length, cy = pts.reduce((a, p) => a + p.y, 0) / pts.length;
   gesture = { dist: pts.length > 1 ? Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) : 0, z: cam.z, w: toWorld(cx, cy),
-              one: pts.length === 1, sx: cx, sy: cy, cx0: cam.x, cy0: cam.y, lock: null };
+              one: pts.length === 1, sx: cx, sy: cy, cx0: cam.x, cy0: cam.y, lock: null,
+              t0: gesture ? gesture.t0 : performance.now(), z0: gesture ? gesture.z0 : cam.z,
+              X0: gesture ? gesture.X0 : cam.x, Y0: gesture ? gesture.Y0 : cam.y };   // where the camera was before any finger
   panTrack.length = 0; trackPan(cx, cy);
 }
 function updateGesture() {
@@ -3653,6 +3667,7 @@ live.addEventListener('pointerdown', e => {
   if (e.pointerType === 'touch') {
     if (active && active.pointerType !== 'touch') return;
     if (now - lastPen < PALM_MS) return;
+    if (isPalm(e)) return;                                                   // a resting hand, not a fingertip
     if (app.fingerDraws && !touches.size && !active) {
       touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (editing) { endEdit(); if (tool.type === 'text') return; }
