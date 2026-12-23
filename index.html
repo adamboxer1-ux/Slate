@@ -423,6 +423,10 @@
   <label>Word &amp; PowerPoint <button class="btn" id="getWordHelper" type="button" style="border:1px solid var(--border)" title="Windows helper: right-click a Word file or deck › Open with › Slate">Get the helper</button></label>
   <p class="note">If the pen ever feels laggy on a big screen, try turning frosted glass off.</p>
 
+  <h3>Typing (this computer)</h3>
+  <label class="check"><input type="checkbox" data-app="timestamps"> Timestamps</label>
+  <p class="note">When you start typing on a new line, the time goes in front of it in grey, e.g. <b>14:32</b> The teacher asks… Handy for lesson observations.</p>
+
   <h3>Input (this computer)</h3>
   <label class="check"><input type="checkbox" data-app="fingerDraws"> Finger draws</label>
   <p class="note">Off: fingers only move and zoom (best with a pen). On: one finger draws, two fingers move.</p>
@@ -591,7 +595,7 @@ const PAGE_DEFAULTS = {
   linesOn:true, linesWhere:'boxes', paper:'lined', lineSpacing:30, lineColor:'auto', marginOn:false, marginColor:'#e05a5a',
   wmOn:false, wmAsset:null, wmCorner:'top-right', wmSize:12, wmOpacity:100,
 };
-const APP_DEFAULTS = { bookletAsk:true, bookletMode:'side', bookletNotes:'medium', bookletPanelOpen:true, eraseMode:'stroke', eraseSize:12, fingerDraws:false, inkTrail:true, lowLatency:false, sidebar:true, theme:'light', glass:false, brandAccent:'#6d4bd1', brandDesk:'#eeeaf7' };
+const APP_DEFAULTS = { bookletAsk:true, bookletMode:'side', bookletNotes:'medium', bookletPanelOpen:true, eraseMode:'stroke', eraseSize:12, fingerDraws:false, inkTrail:true, lowLatency:false, timestamps:false, sidebar:true, theme:'light', glass:false, brandAccent:'#6d4bd1', brandDesk:'#eeeaf7' };
 
 /* ----- themes: colours for the desk, cards, paper and the interface ----- */
 function hexToRgb(h) { h = h.replace('#', ''); if (h.length === 3) h = h.split('').map(c => c + c).join(''); const n = parseInt(h, 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
@@ -2020,7 +2024,10 @@ function startEdit(t, isNew) {
   ta.addEventListener('input', () => { styleEditor(); updateSelUI(); });
   ta.addEventListener('beforeinput', e => {
     // after B / I / a colour with nothing selected, the next letters typed take that style
-    if (editing && editing.ta === ta && editing.pending && e.inputType === 'insertText' && e.data) { e.preventDefault(); typeWithPending(e.data); }
+    if (!(editing && editing.ta === ta && e.inputType === 'insertText' && e.data)) return;
+    if (app.timestamps && !e.data.startsWith('\n') && stampLine(e.data)) { e.preventDefault(); return; }
+    if (!editing.pending && nextToStamp()) editing.pending = { b: 0, i: 0, c: undefined, at: getEditSel().a };   // don't type in grey
+    if (editing.pending) { e.preventDefault(); typeWithPending(e.data); }
   });
   ta.addEventListener('keydown', e => {
     if (e.key === 'Escape') { e.preventDefault(); endEdit(); }
@@ -3087,6 +3094,35 @@ function formatEditing(act, colour) {
   fillRich(editing.ta, t, clean);
   styleEditor(); updateSelUI();
   editing.ta.focus({ preventScroll:true }); setEditSel(sel0.a, sel0.b);
+}
+// Timestamps (a setting): the first thing typed on an empty line gets the time in front of it, in grey,
+// e.g. "14:32  The teacher asks…". It's ordinary text, so it saves, moves, exports and can be edited like any other.
+const STAMP_C = '#8a8a8a';
+function stampLine(text) {
+  const all = editorText(), cur = getEditSel();
+  if (!cur || cur.a !== cur.b) return false;
+  const before = all.slice(0, cur.a), after = all.slice(cur.a);
+  if (before.slice(before.lastIndexOf('\n') + 1) !== '' || after.split('\n')[0] !== '') return false;   // only on an empty line
+  const runs = editorRuns(), base = editing.pending || styleAt(runs, cur.a);
+  const st = { b: base.b ? 1 : 0, i: base.i ? 1 : 0, c: base.c && base.c !== STAMP_C ? base.c : undefined };
+  const stamp = new Date().toTimeString().slice(0, 5) + '  ';
+  const out = splitRuns(runs, cur.a, cur.a).map(({ mid, ...r }) => r);
+  let pos = 0, k = 0;
+  for (; k < out.length && pos + out[k].t.length <= cur.a; k++) pos += out[k].t.length;
+  out.splice(k, 0, { t: stamp, b: 0, i: 0, c: STAMP_C }, { t: text, ...st });
+  const clean = cleanRuns(out);
+  editing.pending = null;
+  setRuns(editing.t, clean); fillRich(editing.ta, editing.t, clean);
+  setEditSel(cur.a + stamp.length + text.length, cur.a + stamp.length + text.length);
+  styleEditor(); updateSelUI();
+  return true;
+}
+// Is the caret touching a grey time? Then what's typed there shouldn't come out grey too.
+function nextToStamp() {
+  const cur = getEditSel(); if (!cur || cur.a !== cur.b) return false;
+  let pos = 0;
+  for (const r of editorRuns()) { const end = pos + r.t.length; if (r.c === STAMP_C && cur.a >= pos && cur.a <= end) return true; pos = end; }
+  return false;
 }
 function typeWithPending(text) {
   const p = editing.pending, cur = getEditSel() || { a: editorText().length, b: editorText().length };
