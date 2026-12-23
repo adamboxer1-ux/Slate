@@ -1640,6 +1640,18 @@ function snapPlace(kind, it, nx, ny, a, e) {
 
 // Insert / delete a box in one row: only that row's boxes from there on shift along. The grid only gets
 // wider if something would otherwise be pushed off the end of the row.
+// Rub out all the ink (pen and highlighter) in one box, or on the whole page when no box is given.
+// Text, pictures, shapes and cards stay. One undo puts it all back.
+function clearInk(col, row) {
+  endEdit();
+  const d = frameDims();
+  const strokes = col == null ? pg.strokes.slice()
+    : pg.strokes.filter(st => { const c = cellOf(itemAnchor('stroke', st), d); return c.col === col && c.row === row; });
+  const where = col == null ? 'on this page' : `in box ${row + 1}.${col + 1}`;
+  if (!strokes.length) return toast('There is no ink ' + where);
+  commit({ type:'erase', strokes });
+  toast(`Cleared ${strokes.length} stroke${strokes.length > 1 ? 's' : ''} ${where} · Ctrl+Z to undo`);
+}
 function boxOp(op, col, row) {
   endEdit();
   const d = frameDims(), s = pg.settings, before = { ...s }, after = { ...s };
@@ -1837,7 +1849,8 @@ function renderActionBar() {
     key = 'cell' + sel.col + ',' + sel.row + !!titleOf();
     h = `${sel.col === 0 && sel.row === 0 ? `<button data-act="titleScreen"><b>${titleOf() ? 'Edit title screen' : 'Make title screen'}</b></button><div class="brk"></div>` : ''}<span class="abl">Box ${sel.row + 1}.${sel.col + 1}</span>
          <button data-act="insColL" title="Add an empty box here; the rest of this row moves along one">⇤ Insert box before</button><button data-act="insColR" title="Add an empty box after this one; the rest of this row moves along one">Insert box after ⇥</button>
-         <button data-act="delCol" class="danger" title="Remove this box; the rest of this row moves back one">Delete box</button><div class="brk"></div>
+         <button data-act="delCol" class="danger" title="Remove this box; the rest of this row moves back one">Delete box</button>
+         <button data-act="clearBoxInk" class="danger" title="Rub out all the handwriting in this box (text, pictures and shapes stay)">Clear ink</button><div class="brk"></div>
 
          <span class="abl">Row ${sel.row + 1}</span>
          <button data-act="insRowA">⤒ Insert row above</button><button data-act="insRowB">Insert row below ⤓</button>
@@ -1913,6 +1926,7 @@ $('#actionBar').addEventListener('click', e => {
     if (act === 'insColL') boxOp('insBox', col, row);
     if (act === 'insColR') { boxOp('insBox', col + 1, row); setSel({ kind:'cell', col: col + 1, row }); }
     if (act === 'delCol') boxOp('delBox', col, row);
+    if (act === 'clearBoxInk') clearInk(col, row);
     if (act === 'insRowA') gridOp('insRow', row);
     if (act === 'insRowB') { gridOp('insRow', row + 1); setSel({ kind:'cell', col, row: row + 1 }); }
     if (act === 'delRow') gridOp('delRow', row);
@@ -4435,7 +4449,7 @@ function openPenEditor(id) {
     <div class="seg"><button data-kind="pen">Pen</button><button data-kind="highlighter">Highlighter</button></div>
     <div class="swatches">${SWATCHES.map(c => `<button class="sw" data-c="${c}" style="background:${c}" title="${c}"></button>`).join('')}</div>
     <div class="row">Custom colour <input type="color" id="pcColor" style="margin-left:auto"></div>
-    <div class="row">Thickness <input type="range" id="pcSize"><span class="val" id="pcSizeV"></span></div>
+    <div class="row">Thickness <span class="stepper" style="margin-left:auto;display:flex;align-items:center;gap:6px"><button class="btn" id="pcSizeM" title="Thinner" style="min-width:40px;height:36px;font-size:20px;border-radius:10px;background:rgba(127,127,127,.14)">−</button><span class="val" id="pcSizeV" style="min-width:2.4em;text-align:center;font-weight:600"></span><button class="btn" id="pcSizeP" title="Thicker" style="min-width:40px;height:36px;font-size:20px;border-radius:10px;background:rgba(127,127,127,.14)">+</button></span></div>
     <canvas id="pcPrev" width="472" height="108"></canvas>
     <label class="row" id="pcPrRow"><input type="checkbox" id="pcPr"> Pressure changes thickness</label>
     <div class="actions"><button class="btn danger" id="pcDel">Delete</button><button class="btn" id="pcDone"><b>Done</b></button></div>`;
@@ -4446,8 +4460,7 @@ function openPenEditor(id) {
   const sync = () => {
     pop.querySelectorAll('.seg button').forEach(b => b.classList.toggle('on', b.dataset.kind === pen.kind));
     pop.querySelectorAll('.sw').forEach(b => b.classList.toggle('on', b.dataset.c.toLowerCase() === pen.color.toLowerCase()));
-    const hl = pen.kind === 'highlighter', sz = pop.querySelector('#pcSize');
-    sz.min = hl ? 8 : 1; sz.max = hl ? 80 : 16; sz.step = hl ? 2 : 0.5; sz.value = pen.size;
+    const hl = pen.kind === 'highlighter';
     pop.querySelector('#pcSizeV').textContent = pen.size;
     pop.querySelector('#pcColor').value = pen.color;
     pop.querySelector('#pcPr').checked = pen.pressure;
@@ -4466,6 +4479,12 @@ function openPenEditor(id) {
       if (pen.kind === 'highlighter' && pen.color === '#111111') pen.color = '#facc15';
       changed();
     } else if (b.dataset.c) { pen.color = b.dataset.c; changed(); }
+    else if (b.id === 'pcSizeM' || b.id === 'pcSizeP') {
+      // pens go up in halves to 16; highlighters in fours from 8 to 80
+      const hl = pen.kind === 'highlighter', st = hl ? 4 : 0.5, lo = hl ? 8 : 0.5, hi = hl ? 80 : 16;
+      const v = Math.round(pen.size / st) * st + (b.id === 'pcSizeP' ? st : -st);
+      pen.size = Math.min(hi, Math.max(lo, +v.toFixed(1))); changed();
+    }
     else if (b.id === 'pcDone') closePopover();
     else if (b.id === 'pcDel') {
       if (nb.pens.length <= 1) return toast('You need at least one pen');
@@ -4474,7 +4493,6 @@ function openPenEditor(id) {
     }
   });
   pop.querySelector('#pcColor').addEventListener('input', e => { pen.color = e.target.value; changed(); });
-  pop.querySelector('#pcSize').addEventListener('input', e => { pen.size = Number(e.target.value); changed(); });
   pop.querySelector('#pcPr').addEventListener('change', e => { pen.pressure = e.target.checked; changed(); });
   sync();
 }
@@ -4564,6 +4582,7 @@ $('#pageList').addEventListener('click', e => {
       { text:'Rename', fn: () => renamePage(p) },
       { text:'Duplicate', fn: () => duplicatePage(p) },
       { text:'Export to PDF…', fn: () => { if (p !== pg) openPage(sec.id, p.id); exportPdfFlow(); } },
+      { text:'Clear all ink on page', fn: () => { if (p !== pg) openPage(sec.id, p.id); clearInk(); } },
       ...((p.cards || []).length ? [{ text:'Hide all answers', fn: () => { if (p === pg) setAllReveals(false); else { p.cards.forEach(k => k.revealed = false); markDirty(); toast('All answers hidden'); } } },
                                     { text:'Show all answers', fn: () => { if (p === pg) setAllReveals(true); else { p.cards.forEach(k => k.revealed = true); markDirty(); toast('All answers shown'); } } }] : []),
       { text:'Move up', fn: () => { move(sec.pages, p, -1); renderSidebar(); markDirty(); } },
