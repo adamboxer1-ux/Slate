@@ -371,7 +371,11 @@
   <label>Gap between boxes <input type="number" data-k="gap" min="0" max="3000" step="10"></label>
   <label>Boxes across <input type="number" data-k="cols" min="1" max="40"></label>
   <label>Minimum rows <input type="number" data-k="minRows" min="1" max="500"></label>
-  <label class="check"><input type="checkbox" data-k="boxNumbers"> Box numbers (1.1, 1.2 …)</label>
+  <label class="check"><input type="checkbox" data-k="boxNumbers"> Box numbers</label>
+  <label>Numbering
+    <select data-k="numberOrder"><option value="rows">1.1, 1.2, 1.3 across</option><option value="cols">1.1, 2.1, 3.1 across</option></select>
+  </label>
+  <label>Every page <button class="btn" id="numAll" style="border:1px solid var(--border)">Use on all pages</button></label>
   <label>Box edge colour <input type="color" data-k="frameColor"></label>
   <p class="note">Changing the box size or gap moves your writing with its box; nothing is stretched. Use the Select tool and tap a box's border to insert or delete rows and columns.</p>
 
@@ -583,7 +587,7 @@ const DEFAULT_PENS = [
   { id:'h2', kind:'highlighter', color:'#f472b6', size:24, pressure:false },
 ];
 const PAGE_DEFAULTS = {
-  framesOn:true, cols:8, aspect:'16:9', frameW:1920, gap:150, minRows:4, frameColor:'auto', boxNumbers:true,
+  framesOn:true, cols:8, aspect:'16:9', frameW:1920, gap:150, minRows:4, frameColor:'auto', boxNumbers:true, numberOrder:'rows',
   linesOn:true, linesWhere:'boxes', paper:'lined', lineSpacing:30, lineColor:'auto', marginOn:false, marginColor:'#e05a5a',
   wmOn:false, wmAsset:null, wmCorner:'top-right', wmSize:12, wmOpacity:100,
 };
@@ -1156,13 +1160,15 @@ function drawPaper(c, x, y, w, h, sp, col, v, inset) {
   c.stroke();
 }
 // "1.1" = row 1, box 1 — worked out from the grid each time, so it follows inserted rows and columns.
+// With column-first numbering (a page setting) it's the other way round: box 2 of row 1 is "2.1".
+function boxLabel(row, col, s = pg.settings) { return s.numberOrder === 'cols' ? (col + 1) + '.' + (row + 1) : (row + 1) + '.' + (col + 1); }
 function drawBoxNumbers(c, boxes, d) {
   const fs = d.fh * 0.03; if (fs * cam.z < 6) return;
   const corner = pg.settings.wmOn && pg.settings.wmCorner === 'bottom-left' ? 'right' : 'left';
   c.font = `600 ${fs}px Poppins, "Segoe UI", sans-serif`; c.textBaseline = 'middle';
   const h = fs * 1.6, m = fs * 0.75;
   for (const b of boxes) {
-    const t = (b.r + 1) + '.' + (b.k + 1), tw = c.measureText(t).width, w = tw + fs * 1.2;
+    const t = boxLabel(b.r, b.k), tw = c.measureText(t).width, w = tw + fs * 1.2;
     const x = corner === 'left' ? b.x + m : b.x + d.fw - m - w, y = b.y + d.fh - m - h;
     c.fillStyle = TH.label; c.beginPath(); c.roundRect(x, y, w, h, h / 2); c.fill();
     c.fillStyle = TH.labelText; c.fillText(t, x + (w - tw) / 2, y + h / 2 + fs * 0.04);
@@ -1650,7 +1656,7 @@ function clearInk(col, row) {
   const d = frameDims();
   const strokes = col == null ? pg.strokes.slice()
     : pg.strokes.filter(st => { const c = cellOf(itemAnchor('stroke', st), d); return c.col === col && c.row === row; });
-  const where = col == null ? 'on this page' : `in box ${row + 1}.${col + 1}`;
+  const where = col == null ? 'on this page' : `in box ${boxLabel(row, col)}`;
   if (!strokes.length) return toast('There is no ink ' + where);
   commit({ type:'erase', strokes });
   toast(`Cleared ${strokes.length} stroke${strokes.length > 1 ? 's' : ''} ${where} · Ctrl+Z to undo`);
@@ -1662,7 +1668,7 @@ function boxOp(op, col, row) {
   const actions = [], moves = [];
   if (op === 'delBox') {
     const doomed = items.filter(g => g.col === col);
-    if (doomed.length && !confirm(`Delete box ${row + 1}.${col + 1} and the ${doomed.length} thing${doomed.length > 1 ? 's' : ''} in it? The boxes after it in this row move back one.`)) return;
+    if (doomed.length && !confirm(`Delete box ${boxLabel(row, col)} and the ${doomed.length} thing${doomed.length > 1 ? 's' : ''} in it? The boxes after it in this row move back one.`)) return;
     const strokes = doomed.filter(g => g.k === 'stroke').map(g => g.it);
     const objs = doomed.filter(g => g.k !== 'stroke').map(g => snap(g.k, g.it));
     if (strokes.length) actions.push({ type:'erase', strokes });
@@ -1850,7 +1856,7 @@ function renderActionBar() {
     h = `<button data-act="drag" title="Drag to move this text" style="cursor:move">✥ Move</button>${tools}<button data-act="done"><b>Done</b></button>`;
   } else if (sel && sel.kind === 'cell') {
     key = 'cell' + sel.col + ',' + sel.row + !!titleOf();
-    h = `${sel.col === 0 && sel.row === 0 ? `<button data-act="titleScreen"><b>${titleOf() ? 'Edit title screen' : 'Make title screen'}</b></button><div class="brk"></div>` : ''}<span class="abl">Box ${sel.row + 1}.${sel.col + 1}</span>
+    h = `${sel.col === 0 && sel.row === 0 ? `<button data-act="titleScreen"><b>${titleOf() ? 'Edit title screen' : 'Make title screen'}</b></button><div class="brk"></div>` : ''}<span class="abl">Box ${boxLabel(sel.row, sel.col)}</span>
          <button data-act="insColL" title="Add an empty box here; the rest of this row moves along one">⇤ Insert box before</button><button data-act="insColR" title="Add an empty box after this one; the rest of this row moves along one">Insert box after ⇥</button>
          <button data-act="delCol" class="danger" title="Remove this box; the rest of this row moves back one">Delete box</button>
          <button data-act="clearBoxInk" class="danger" title="Rub out all the handwriting in this box (text, pictures and shapes stay)">Clear ink</button><div class="brk"></div>
@@ -2158,7 +2164,7 @@ function bookletDialog(name, n, askWhere, kind) {
       <div class="bk-opts">
         <label>Pages <input type="text" id="bkPages" value="All (1–${n})" style="width:120px" aria-label="Pages to insert"></label>
         <label id="bkNotesL">Space for notes <select id="bkNotes"><option value="none">None</option><option value="medium">Medium</option><option value="large">Large</option></select></label>
-        <label id="bkStartL">Start at box <input type="text" id="bkStart" value="${er + 1}.1" style="width:64px" aria-label="Start at box"></label>
+        <label id="bkStartL">Start at box <input type="text" id="bkStart" value="${boxLabel(er, 0)}" style="width:64px" aria-label="Start at box"></label>
         <label><input type="checkbox" id="bkRemember"> Remember my choice</label>
       </div>
       <div class="actions"><button class="btn" data-x="0">Cancel</button><button class="btn" data-x="1"><b>Insert</b></button></div></div>`;
@@ -2174,7 +2180,7 @@ function bookletDialog(name, n, askWhere, kind) {
       const sx = nb.sections.find(x => x.id === back.querySelector('#bkSec').value) || sec;
       back.querySelector('#bkPage').innerHTML = sx.pages.map(x => `<option value="${x.id}"${x === pg ? ' selected' : ''}>${esc(x.title)}</option>`).join('') + `<option value="__new"${sx !== sec ? '' : ''}>＋ New page “${esc(name)}”</option>`;
       if (sx !== sec) back.querySelector('#bkPage').value = '__new';
-      const pageStart = () => { const v = back.querySelector('#bkPage').value; back.querySelector('#bkStart').value = v === '__new' ? '1.1' : (v === pg.id ? (er + 1) + '.1' : back.querySelector('#bkStart').value); };
+      const pageStart = () => { const v = back.querySelector('#bkPage').value; back.querySelector('#bkStart').value = v === '__new' ? '1.1' : (v === pg.id ? boxLabel(er, 0) : back.querySelector('#bkStart').value); };
       back.querySelector('#bkPage').onchange = pageStart; pageStart();
     };
     back.querySelector('#bkSec').onchange = fillPages; fillPages();
@@ -2184,7 +2190,8 @@ function bookletDialog(name, n, askWhere, kind) {
     back.querySelector('[data-x="1"]').onclick = () => {
       const notes = back.querySelector('#bkNotes').value;
       const sm = back.querySelector('#bkStart').value.trim().match(/^(\d+)\s*[.,]\s*(\d+)$/);
-      const start = sm ? { row: Math.max(0, +sm[1] - 1), col: Math.max(0, +sm[2] - 1) } : { row: er, col: 0 };
+      const cf = pg.settings.numberOrder === 'cols';                   // column-first numbering reads "col.row"
+      const start = sm ? { row: Math.max(0, +sm[cf ? 2 : 1] - 1), col: Math.max(0, +sm[cf ? 1 : 2] - 1) } : { row: er, col: 0 };
       if (!slides) app.bookletMode = mode; app.bookletNotes = notes;
       if (back.querySelector('#bkRemember').checked) app.bookletAsk = false;
       saveApp();
@@ -2234,7 +2241,7 @@ function insertBookletBoxes(pages, start) {
   const before = { ...s }, after = { ...s, minRows: Math.max(s.minRows, lastRow + 1) };
   commit({ type: 'batch', actions: [{ type: 'settings', before, after }, { type: 'objs', before: items.map(i => ({ kind: 'image', id: i.id, data: null })), after: items.map(i => ({ kind: 'image', id: i.id, data: i })) }] });
   const f = items[0]; fitRect(f.x - pad, f.y - pad * 2, f.x - pad + d.fw, f.y - pad * 2 + d.fh);
-  toast(`${pages.length} ${pages[0].w > pages[0].h * 1.2 ? 'slide' : 'page'}${pages.length === 1 ? '' : 's'} added, one per box, from box ${start.row + 1}.${start.col + 1}`);
+  toast(`${pages.length} ${pages[0].w > pages[0].h * 1.2 ? 'slide' : 'page'}${pages.length === 1 ? '' : 's'} added, one per box, from box ${boxLabel(start.row, start.col)}`);
 }
 /* ----- the booklet panel ----- */
 function addBookletToPanel(name, pages, nums) {
@@ -4684,6 +4691,11 @@ $('#wmInput').addEventListener('change', async e => {
     openSettings(); requestRender(); markDirty();
   } catch (err) { toast('Could not read that image'); }
 });
+$('#numAll').onclick = () => {
+  let n = 0;
+  for (const sct of nb.sections) for (const p of sct.pages) { if (p === pg) continue; p.settings.numberOrder = pg.settings.numberOrder; n++; }
+  markDirty(); toast(n ? 'Numbering copied to ' + n + ' other page' + (n > 1 ? 's' : '') : 'This is the only page');
+};
 $('#wmAll').onclick = () => {
   const keys = ['wmOn', 'wmAsset', 'wmCorner', 'wmSize', 'wmOpacity'];
   let n = 0;
