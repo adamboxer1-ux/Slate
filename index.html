@@ -423,6 +423,7 @@
   <label class="check"><input type="checkbox" data-app="fingerDraws"> Finger draws</label>
   <p class="note">Off: fingers only move and zoom (best with a pen). On: one finger draws, two fingers move.</p>
   <label class="check"><input type="checkbox" data-app="inkTrail"> Chrome fast-ink preview</label>
+  <p class="note">Lets Windows draw the tip of the line slightly sooner. If the whole window flashes now and then, try turning this off. Restart Slate after changing it.</p>
   <label class="check"><input type="checkbox" data-app="lowLatency"> Low-latency pen</label>
   <p class="note">Ink appears a fraction sooner, but on some screens the whole window flashes now and then. Restart Slate after changing it.</p>
   <p class="note">Huion: turn on <b>Windows Ink</b> in the Huion driver, or Slate can't read pen pressure. Press <kbd>D</kbd> for pen diagnostics.</p>
@@ -1488,7 +1489,9 @@ function setAllReveals(on) {
 
 /* ----- low-latency ink trail (Chrome) ----- */
 let inkPresenter = null;
-try { if (navigator.ink && navigator.ink.requestPresenter) navigator.ink.requestPresenter({ presentationArea: live }).then(p => { inkPresenter = p; }).catch(() => {}); } catch (e) {}
+// Chrome's fast-ink preview hands the ink to Windows to draw. It's only set up when the setting is on, as on
+// some graphics cards it seems to make the whole window flash now and then.
+try { if (app.inkTrail && navigator.ink && navigator.ink.requestPresenter) navigator.ink.requestPresenter({ presentationArea: live }).then(p => { inkPresenter = p; }).catch(() => {}); } catch (e) {}
 
 /* =====================================================================
    Undo / redo
@@ -4703,7 +4706,7 @@ function openSettings() {
 $('#settings').addEventListener('input', e => {
   const el = e.target;
   if (el.dataset.app) { app[el.dataset.app] = el.type === 'checkbox' ? el.checked : el.value; saveApp(); applyTheme();
-    if (el.dataset.app === 'lowLatency') toast('Close and reopen Slate for this to take effect'); $('#brandRows').hidden = app.theme !== 'brand'; return; }
+    if (el.dataset.app === 'lowLatency' || el.dataset.app === 'inkTrail') toast('Close and reopen Slate for this to take effect'); $('#brandRows').hidden = app.theme !== 'brand'; return; }
   const k = el.dataset.k; if (!k) return;
   let v;
   if (el.type === 'checkbox') v = el.checked;
@@ -5125,7 +5128,7 @@ const hud = {
       `events/sec  ${rate}  (×${this.coalesced} per event)\n` +
       `draw time   ${this.drawMs.toFixed(2)} ms\n` +
       `screen      ${innerWidth}×${innerHeight} @ ${DPR()}x  → ${live.width}×${live.height}px\n` +
-      `fast ink    ${inkPresenter ? (app.inkTrail ? 'on' : 'off (setting)') : 'not available'}\n` +
+      `fast ink    ${!app.inkTrail ? 'off (setting)' : inkPresenter ? 'on' : 'not available'}\n` +
       `low latency ${LOW_LATENCY ? 'on' : 'off'}\n` +
       `page        ${pg.strokes.length} strokes, ${pg.texts.length} texts, ${pg.images.length} images\n` +
       `graphics    ${diag.gpu ? diag.gpu + ' reset(s), last ' + diag.gpuAt : 'no resets'}\n` +
