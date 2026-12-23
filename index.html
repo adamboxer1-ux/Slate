@@ -3333,10 +3333,10 @@ const currentPen = () => nb.pens.find(p => p.id === tool.penId) || nb.pens[0];
 // Palm rejection. A hand resting on the screen shows up as a large touch, or arrives just before the pen does.
 // Large contacts are ignored, and as soon as the pen is near (even hovering) any finger gesture is called off
 // and, if it only just started, the zoom and scroll it caused are put back.
-const isPalm = e => (e.width || 0) > 38 || (e.height || 0) > 38;
 function penNear() {
   lastPen = performance.now();
-  if (!gesture || !touches.size) return;
+  // only a two-contact "pinch" that began moments ago is treated as a hand; a finger scroll carries on
+  if (!gesture || touches.size < 2 || performance.now() - gesture.t0 > 1500) return;
   if (performance.now() - gesture.t0 < 1500) { cam.z = gesture.z0; cam.x = gesture.X0; cam.y = gesture.Y0; requestRender(); }
   touches.clear(); gesture = null; fingerTap = null;
 }
@@ -3667,7 +3667,7 @@ live.addEventListener('pointerdown', e => {
   if (e.pointerType === 'touch') {
     if (active && active.pointerType !== 'touch') return;
     if (now - lastPen < PALM_MS) return;
-    if (isPalm(e)) return;                                                   // a resting hand, not a fingertip
+    diag.touch = Math.round(e.width || 0) + '×' + Math.round(e.height || 0) + ' px';
     if (app.fingerDraws && !touches.size && !active) {
       touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (editing) { endEdit(); if (tool.type === 'text') return; }
@@ -5100,6 +5100,7 @@ const hud = {
       `page        ${pg.strokes.length} strokes, ${pg.texts.length} texts, ${pg.images.length} images\n` +
       `graphics    ${diag.gpu ? diag.gpu + ' reset(s), last ' + diag.gpuAt : 'no resets'}\n` +
       `saves       ${diag.saves}${diag.saveAt ? ', last ' + diag.saveAt + ' (' + diag.saveMs + ' ms)' : ''}\n` +
+      `touch size  ${diag.touch || '–'}\n` +
       `pauses      ${diag.pauses.length ? diag.pauses.slice(-4).join(', ') : 'none'}`;
   },
 };
