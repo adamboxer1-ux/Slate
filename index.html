@@ -1170,7 +1170,10 @@ function drawBoxNumbers(c, boxes, d) {
 function drawStroke(c, s) {
   const path = geom(s).path;
   c.fillStyle = inkCol(s.color); c.fill(path);
-  if (s.size * cam.z < 1.6) { c.strokeStyle = inkCol(s.color); c.lineWidth = 0.7 / cam.z; c.stroke(path); }
+  // Zoomed far out, very thin lines get a hairline outline so they don't vanish. It only tops a line up to
+  // about one pixel wide, so writing keeps its proportions as you zoom out instead of turning bold.
+  const px = s.size * cam.z;
+  if (px < 1) { c.strokeStyle = inkCol(s.color); c.lineWidth = (1 - px) / cam.z; c.stroke(path); }
 }
 function renderInk() {
   const c = inkCtx, v = viewRect();
