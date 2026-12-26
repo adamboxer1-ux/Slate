@@ -188,6 +188,10 @@
   #bookletPanel .bp-page img { display:block; width:100%; height:auto; pointer-events:none; user-select:none; }
   #bookletPanel .bp-page span { position:absolute; right:6px; bottom:4px; font-size:11px; color:#6b7280; background:rgba(255,255,255,.85); padding:0 4px; border-radius:4px; }
   .bp-snipbox { position:absolute; border:2px dashed var(--accent); background:rgba(37,99,235,.1); pointer-events:none; }
+  .bp-zoom { position:fixed; z-index:70; background:#fff; box-shadow:0 18px 60px rgba(0,0,0,.35); border-radius:6px; cursor:crosshair; touch-action:none;
+             transition:left .22s ease, top .22s ease, width .22s ease, height .22s ease, opacity .22s ease; }
+  .bp-zoom img { display:block; width:100%; height:100%; pointer-events:none; user-select:none; border-radius:6px; }
+  .bp-zclose { position:absolute; top:-14px; right:-14px; width:32px; height:32px; border-radius:50%; border:none; background:var(--panel-solid); color:var(--text); font:600 20px/32px system-ui; box-shadow:0 2px 8px rgba(0,0,0,.25); cursor:pointer; padding:0; }
   .bp-ghost { position:fixed; z-index:80; width:120px; pointer-events:none; opacity:.85; box-shadow:0 8px 24px rgba(0,0,0,.3); transform:translate(-50%,-50%); }
   #bookletTab { position:fixed; right:0; top:50%; z-index:9; transform:translateY(-50%) rotate(180deg); writing-mode:vertical-rl; padding:14px 7px; border:1px solid var(--border); border-left:0; border-radius:10px 0 0 10px; background:var(--panel-solid); color:var(--text); font:600 13px Poppins, sans-serif; cursor:pointer; box-shadow:0 2px 10px rgba(0,0,0,.12); }
   #modalBack .modal.wide { width:min(760px, calc(100vw - 40px)); }
@@ -2413,13 +2417,62 @@ function renderBookletPanel() {
     } else nb.panelBooklet = e.target.value;
     renderBookletPanel();
   };
-  panel.querySelector('#bpSnip').onclick = () => { bpSnip = !bpSnip; renderBookletPanel(); };
+  panel.querySelector('#bpSnip').onclick = () => { bpSnip = !bpSnip; if (!bpSnip) closeBpZoom(); renderBookletPanel(); };
   panel.querySelector('#bpClose').onclick = () => { app.bookletPanelOpen = false; saveApp(); bpSnip = false; renderBookletPanel(); };
-  panel.querySelectorAll('.bp-page').forEach(el => el.addEventListener('pointerdown', e => bpPointerDown(e, el, bk.pages[+el.dataset.i])));
+  panel.querySelectorAll('.bp-page').forEach(el => {
+    const p = bk.pages[+el.dataset.i];
+    el.addEventListener('pointerdown', e => {
+      if (bpSnip && e.pointerType === 'touch') { e.preventDefault(); return openBpZoom(el, p); }   // no hover on a finger: a tap enlarges
+      bpPointerDown(e, el, p);
+    });
+    // snipping: resting the mouse or pen on a page enlarges it, so it's easy to see what you're cutting out
+    el.addEventListener('pointerenter', e => { if (!bpSnip || e.pointerType === 'touch') return; clearTimeout(bpZoomTimer); bpZoomTimer = setTimeout(() => openBpZoom(el, p), 220); });
+    el.addEventListener('pointerleave', () => clearTimeout(bpZoomTimer));
+  });
   panel.querySelector('.bp-list').scrollTop = keepScroll;            // stay where you were in the booklet
 }
 $('#getWordHelper').onclick = () => getWordHelper();
 $('#bookletTab').onclick = () => { app.bookletPanelOpen = true; saveApp(); renderBookletPanel(); };
+/* The enlarged page while snipping: grows smoothly from the thumbnail to about 80% of the screen. Snip on
+   it as normal; move off it (or press Escape, or rest on another page) and it shrinks back. */
+let bpZoom = null, bpZoomTimer = 0;
+function openBpZoom(thumb, p) {
+  if (bpZoom && bpZoom.p === p) return;
+  closeBpZoom(true);
+  const from = thumb.getBoundingClientRect(), ar = p.w / p.h;
+  let h = innerHeight * 0.8, w = h * ar;
+  if (w > innerWidth * 0.8) { w = innerWidth * 0.8; h = w / ar; }
+  const to = { left: (innerWidth - w) / 2, top: (innerHeight - h) / 2, width: w, height: h };
+  const el = document.createElement('div'); el.className = 'bp-zoom';
+  el.innerHTML = `<img alt="" src="${nb.assets[p.a] || ''}"><button class="bp-zclose" title="Close (Esc)" aria-label="Close">×</button>`;
+  Object.assign(el.style, { left: from.left + 'px', top: from.top + 'px', width: from.width + 'px', height: from.height + 'px' });
+  document.body.appendChild(el);
+  const z = bpZoom = { el, p, thumb, dragging: false };
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    Object.assign(el.style, { left: to.left + 'px', top: to.top + 'px', width: to.width + 'px', height: to.height + 'px' });
+  }));
+  el.querySelector('.bp-zclose').addEventListener('pointerdown', ev => { ev.preventDefault(); ev.stopPropagation(); closeBpZoom(); });
+  el.addEventListener('pointerdown', ev => {
+    if (ev.target.closest('.bp-zclose')) return;
+    z.dragging = true;
+    bpPointerDown(ev, el, p);
+    const done = () => { z.dragging = false; el.removeEventListener('pointerup', done); el.removeEventListener('pointercancel', done); };
+    el.addEventListener('pointerup', done); el.addEventListener('pointercancel', done);
+  });
+  // it opens in the middle of the screen, away from the panel, so it only shrinks once you've been on it and moved off
+  el.addEventListener('pointermove', () => { z.entered = true; });
+  el.addEventListener('pointerleave', ev => { if (z.entered && !z.dragging && ev.pointerType !== 'touch') closeBpZoom(); });
+}
+function closeBpZoom(now) {
+  const z = bpZoom; if (!z) return;
+  bpZoom = null;
+  const r = z.thumb.isConnected ? z.thumb.getBoundingClientRect() : null;
+  if (now || !r || !r.width) { z.el.remove(); return; }
+  z.el.style.pointerEvents = 'none';
+  Object.assign(z.el.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', opacity: '0.4' });
+  setTimeout(() => z.el.remove(), 230);
+}
+addEventListener('keydown', e => { if (bpZoom && e.key === 'Escape') { e.stopPropagation(); closeBpZoom(); } }, true);
 function bpPointerDown(e, el, p) {
   if (e.button > 0) return;
   const sx = e.clientX, sy = e.clientY;
@@ -2480,7 +2533,7 @@ async function snipPage(p, r) {
   const view = toWorld((innerWidth - 300) / 2 + 40, innerHeight / 2), cell = cellAt(view), d = frameDims();
   const at = cell ? { x: cell.col * d.px + d.fw / 2, y: cell.row * d.py + d.fh / 2 } : view;
   placePageImage(id, sw, sh, at, sh / img.naturalHeight);
-  bpSnip = false; renderBookletPanel();
+  bpSnip = false; closeBpZoom(true); renderBookletPanel();
   toast('Snipped: drag it where you want it');
 }
 
@@ -3324,8 +3377,9 @@ async function addVideoFolder(h) {
 /* ----- What's new -----
    Each release adds a line here (newest first). After an update, Slate lists everything added since this
    computer last opened it. Keep the wording plain: what it does and where to find it. */
-const APP_VERSION = 66;
+const APP_VERSION = 67;
 const CHANGES = [
+  [67, 'Snipping from a booklet: rest the mouse or pen on a page in the panel and it grows to fill most of the screen, so you can see exactly what you\'re cutting out. Move off it or press Esc to shrink it back. On a touch screen, tap the page.'],
   [66, 'Crop pictures: select a picture, press <b>Crop</b>, then drag the handles. <b>Uncrop</b> brings the whole picture back.'],
   [66, 'This message: after an update, Slate tells you what has changed.'],
   [65, 'Tables have a solid background, a soft shadow and neat corners.'],
