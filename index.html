@@ -62,6 +62,14 @@
   .selbox { position:absolute; border:1.5px solid var(--accent); border-radius:2px; }
   .selbox.cell { border-width:3px; background:rgba(37,99,235,.05); }
   .selbox.locked { border-style:dashed; }
+  .whatsnew { margin:8px 0 4px; padding-left:20px; max-height:55vh; overflow:auto; line-height:1.5; }
+  .whatsnew li { margin:0 0 9px; }
+  .crop-ghost { position:absolute; opacity:.35; pointer-events:none; }
+  .crop-box { position:absolute; outline:2px solid var(--accent); box-shadow:0 0 0 9999px rgba(0,0,0,.12); pointer-events:none; }
+  .crop-box .ch { position:absolute; width:16px; height:16px; background:#fff; border:2px solid var(--accent); border-radius:3px; pointer-events:auto; touch-action:none; box-sizing:border-box; }
+  .ch-nw { left:-8px; top:-8px; cursor:nwse-resize; } .ch-n { left:calc(50% - 8px); top:-8px; cursor:ns-resize; } .ch-ne { right:-8px; top:-8px; cursor:nesw-resize; }
+  .ch-e { right:-8px; top:calc(50% - 8px); cursor:ew-resize; } .ch-se { right:-8px; bottom:-8px; cursor:nwse-resize; } .ch-s { left:calc(50% - 8px); bottom:-8px; cursor:ns-resize; }
+  .ch-sw { left:-8px; bottom:-8px; cursor:nesw-resize; } .ch-w { left:-8px; top:calc(50% - 8px); cursor:ew-resize; }
   .tbl { position:absolute; background:var(--rc-bg, #fff); box-shadow:0 12px 34px rgba(20,25,40,.18), 0 3px 9px rgba(20,25,40,.12); }   /* solid, so ruled lines don't show through */
   .tbl .tc { position:absolute; box-sizing:border-box; padding-left:.45em; padding-right:.45em; white-space:pre-wrap; overflow:hidden; overflow-wrap:anywhere; }
   .tbl .tc.pred { color:#9aa0a6; }
@@ -1312,7 +1320,7 @@ function textShift(t) {
 function placeEl(kind, it) {
   const el = objEls.get(it.id); if (!el) return;
   el.style.left = it.x + 'px'; el.style.top = it.y + 'px'; el.style.width = it.w + 'px';
-  if (kind === 'image') el.style.height = it.h + 'px';
+  if (kind === 'image') { el.style.height = it.h + 'px'; applyCropStyle(el, it); }
   else if (kind === 'card') el.style.fontSize = it.size + 'px';
   else if (kind === 'table') { el.style.width = it.w + 'px'; el.style.height = it.h + 'px'; el.innerHTML = tableHTML(it); }
   else if (kind === 'shape') { el.style.width = Math.max(1, it.w) + 'px'; el.style.height = Math.max(1, it.h) + 'px'; el.innerHTML = shapeSVG(it); }
@@ -1776,7 +1784,7 @@ function cellAt(w) {
   if (w.x - col * d.px > d.fw || w.y - row * d.py > d.fh) return null;   // in the gap
   return { col, row };
 }
-function setSel(s) { sel = s; updateSelUI(); }
+function setSel(s) { if (cropState && (!s || s.id !== cropState.id)) endCrop(true); sel = s; updateSelUI(); }
 function selItem() { return sel && sel.kind !== 'cell' && sel.kind !== 'multi' ? findItem(sel.kind, sel.id) : null; }
 function multiItems() { return sel && sel.kind === 'multi' ? sel.items.map(r => ({ kind: r.kind, it: findItem(r.kind, r.id) })).filter(x => x.it) : []; }
 function multiBox(list = multiItems()) {
@@ -1807,6 +1815,72 @@ function handlePos() { const r = selRectScreen(); return r ? { x: r.x + r.w, y: 
 function showsHandle() { if (sel && sel.kind === 'multi') return true; const it = selItem(); return it && !(sel.kind === 'image' && it.bg); }
 
 let barKey = '';
+
+/* ----- Cropping pictures -----
+   A cropped picture keeps the whole original; im.crop = { l, t, r, b } says how much (as a fraction) is
+   trimmed off each side, and x, y, w, h are the part that shows. So a crop can always be undone or widened. */
+let cropState = null;                     // { id, before, fx, fy, fw, fh }: the whole picture's rectangle while cropping
+const cropOf = im => im.crop || { l:0, t:0, r:0, b:0 };
+function applyCropStyle(el, im) {
+  const c = im.crop;
+  el.style.objectFit = 'fill';
+  el.style.objectViewBox = c && (c.l || c.t || c.r || c.b) ? `inset(${c.t * 100}% ${c.r * 100}% ${c.b * 100}% ${c.l * 100}%)` : '';
+}
+function startCrop() {
+  const im = selItem(); if (!im || sel.kind !== 'image') return;
+  const c = cropOf(im), fw = im.w / (1 - c.l - c.r), fh = im.h / (1 - c.t - c.b);
+  cropState = { id: im.id, before: snap('image', im), fx: im.x - c.l * fw, fy: im.y - c.t * fh, fw, fh };
+  updateSelUI();
+}
+function setCrop(im, c) {
+  const S = cropState;
+  im.crop = (c.l || c.t || c.r || c.b) ? c : undefined;
+  if (!im.crop) delete im.crop;
+  im.x = S.fx + c.l * S.fw; im.y = S.fy + c.t * S.fh; im.w = S.fw * (1 - c.l - c.r); im.h = S.fh * (1 - c.t - c.b);
+  const el = objEls.get(im.id); if (el) { placeEl('image', im); applyCropStyle(el, im); }
+}
+function endCrop(keep) {
+  if (!cropState) return;
+  const S = cropState, im = findItem('image', S.id); cropState = null;
+  if (!im) return updateSelUI();
+  if (!keep) { Object.keys(im).forEach(k => delete im[k]); Object.assign(im, S.before.data); syncObjects(); updateSelUI(); return; }
+  const after = { kind:'image', id: im.id, data: strip(im) };
+  if (JSON.stringify(after.data) === JSON.stringify(S.before.data)) return updateSelUI();
+  Object.keys(im).forEach(k => delete im[k]); Object.assign(im, S.before.data);
+  commit({ type:'objs', before:[S.before], after:[after] });
+  updateSelUI();
+}
+// The overlay: the whole picture faded, the kept part clear, and handles on every side and corner.
+function drawCropUI() {
+  if (!cropState) return;
+  const S = cropState, im = findItem('image', S.id);
+  if (!im || !sel || sel.id !== S.id) { cropState = null; return; }
+  const a = toScreen(S.fx, S.fy), z = cam.z, W = S.fw * z, H = S.fh * z, c = cropOf(im);
+  const ghost = document.createElement('img');
+  ghost.src = nb.assets[im.asset] || ''; ghost.className = 'crop-ghost';
+  Object.assign(ghost.style, { left: a.x + 'px', top: a.y + 'px', width: W + 'px', height: H + 'px' });
+  uiLayer.appendChild(ghost);
+  const box = document.createElement('div'); box.className = 'crop-box';
+  const bx = a.x + c.l * W, by = a.y + c.t * H, bw = W * (1 - c.l - c.r), bh = H * (1 - c.t - c.b);
+  Object.assign(box.style, { left: bx + 'px', top: by + 'px', width: bw + 'px', height: bh + 'px' });
+  box.innerHTML = ['nw','n','ne','e','se','s','sw','w'].map(h => `<span class="ch ch-${h}" data-h="${h}"></span>`).join('');
+  uiLayer.appendChild(box);
+  box.addEventListener('pointerdown', e => {
+    const h = e.target.dataset && e.target.dataset.h; if (!h) return;
+    e.preventDefault(); e.stopPropagation();
+    const c0 = { ...cropOf(im) }, x0 = e.clientX, y0 = e.clientY, MIN = 0.04;
+    const mv = ev => {
+      const dx = (ev.clientX - x0) / W, dy = (ev.clientY - y0) / H, n = { ...c0 };
+      if (h.includes('w')) n.l = Math.min(1 - n.r - MIN, Math.max(0, c0.l + dx));
+      if (h.includes('e')) n.r = Math.min(1 - n.l - MIN, Math.max(0, c0.r - dx));
+      if (h.includes('n')) n.t = Math.min(1 - n.b - MIN, Math.max(0, c0.t + dy));
+      if (h.includes('s')) n.b = Math.min(1 - n.t - MIN, Math.max(0, c0.b - dy));
+      setCrop(im, n); updateSelUI();
+    };
+    const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); };
+    addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+  });
+}
 function updateSelUI() {
   uiLayer.textContent = '';
   const bar = $('#actionBar');
@@ -1820,13 +1894,14 @@ function updateSelUI() {
     box.className = 'selbox' + (sel.kind === 'cell' ? ' cell' : '') + (it && it.bg ? ' locked' : '');
     box.style.cssText += `left:${r.x - 3}px;top:${r.y - 3}px;width:${r.w + 6}px;height:${r.h + 6}px`;
     uiLayer.appendChild(box);
-    if (showsHandle()) {
+    if (showsHandle() && !cropState) {
       const h = document.createElement('div'); h.className = 'handle';
       h.style.left = (r.x + r.w - 7) + 'px'; h.style.top = (r.y + r.h - 7) + 'px';
       uiLayer.appendChild(h);
     }
   }
   drawTablePlus();
+  drawCropUI();
   renderActionBar();
   // place the bar above the selection (or below if there's no room)
   const anchor = r || editRectScreen();
@@ -1931,10 +2006,14 @@ function renderActionBar() {
     h = `<button data-act="edit">Edit</button>${textTools(t)}<button data-act="delete" class="danger">Delete</button>`;
   } else if (sel && sel.kind === 'image') {
     const im = selItem();
-    key = 'image' + im.id + im.bg + !!im.shadow;
-    h = im.bg
+    key = 'image' + im.id + im.bg + !!im.shadow + !!cropState + !!im.crop;
+    h = cropState
+      ? `<span class="abl">Drag the handles to crop</span><button data-act="cropdone" style="background:var(--on);color:var(--accent)">Done</button>
+         ${im.crop ? '<button data-act="cropreset">Uncrop</button>' : ''}<button data-act="cropcancel">Cancel</button>`
+      : im.bg
       ? `<span class="abl">Background image</span><button data-act="unbg">Unlock</button><button data-act="delete" class="danger">Delete</button>`
       : `<button data-act="bg" title="Locks it in place behind everything; double-tap with Select to unlock">Make background</button>
+         <button data-act="crop" title="Trim the edges of the picture">Crop</button>
          <button data-act="shadow" title="Drop shadow on or off" style="${im.shadow ? 'background:var(--on);color:var(--accent)' : ''}">Shadow</button>
          <button data-act="front">Bring to front</button><button data-act="delete" class="danger">Delete</button>`;
   }
@@ -2046,6 +2125,10 @@ $('#actionBar').addEventListener('click', e => {
   else if (act === 'bg') { change(o => { o.bg = true; }); setSel(null); toast('Image locked as background. Double-tap it with Select to unlock.'); }
   else if (act === 'unbg') change(o => { o.bg = false; });
   else if (act === 'shadow') change(o => { o.shadow = !o.shadow; });
+  else if (act === 'crop') startCrop();
+  else if (act === 'cropdone') endCrop(true);
+  else if (act === 'cropcancel') endCrop(false);
+  else if (act === 'cropreset') { setCrop(it, { l:0, t:0, r:0, b:0 }); updateSelUI(); }
   else if (act === 'front') {
     // remove and re-add puts it on top
     commit({ type:'batch', actions:[ { type:'objs', before, after:[{ kind:'image', id:it.id, data:null }] },
@@ -3237,6 +3320,44 @@ async function addVideoFolder(h) {
   try { await idb.set('vfolders', list); } catch (e) {}
   return f;
 }
+
+/* ----- What's new -----
+   Each release adds a line here (newest first). After an update, Slate lists everything added since this
+   computer last opened it. Keep the wording plain: what it does and where to find it. */
+const APP_VERSION = 66;
+const CHANGES = [
+  [66, 'Crop pictures: select a picture, press <b>Crop</b>, then drag the handles. <b>Uncrop</b> brings the whole picture back.'],
+  [66, 'This message: after an update, Slate tells you what has changed.'],
+  [65, 'Tables have a solid background, a soft shadow and neat corners.'],
+  [64, 'Tables: use the new table button, choose the size, and type. Tap a line for a <b>+</b> to add rows and columns, or drag a line to resize. Type a pattern such as 2, 4, 6 or Mon, Tue and press <b>Tab</b> to fill in the rest. You can also paste a table from Excel or Word.'],
+  [63, 'Timestamps: tick <b>Timestamps</b> in Settings and each new line you type starts with the time, handy for lesson observations.'],
+  [62, 'Box numbering can go 1.1, 2.1, 3.1 across instead of 1.1, 1.2, 1.3 (Page settings → Numbering).'],
+  [61, 'If the window ever flashes, turn off <b>Chrome fast-ink preview</b> in Settings.'],
+  [60, 'The "Carousel" colour theme is now called <b>Custom</b>.'],
+  [59, 'Pen thickness uses − and + buttons. <b>Clear ink</b> rubs out the handwriting in one box (box options) or a whole page (page ··· menu).'],
+  [58, 'The pen\'s hover dot no longer gets left behind on the page.'],
+  [57, 'Handwriting no longer looks bold when you zoom out.'],
+  [56, 'Better palm rejection on touch screens: a resting hand no longer zooms the page.'],
+  [54, 'The eraser leaves shapes alone, like pictures. Updates are spotted sooner.'],
+  [52, 'Pictures no longer flicker when the page redraws.'],
+  [50, 'Graphs: axes come with a proper grid. Use <b>Fine grid</b>, <b>Ticks</b> and the squares across and up to change it.'],
+  [49, 'Shapes: rectangles, circles, triangles, lines, arrows and axes, plus <b>Ink to shape</b> to tidy hand-drawn shapes.'],
+];
+function showWhatsNew() {
+  let seen = 0;
+  try {
+    seen = +localStorage.getItem('slate.seenVersion') || 0;
+    // copies from before this message existed didn't record a version: show them the last few changes
+    if (!seen && localStorage.getItem('slate.app')) seen = 61;
+    localStorage.setItem('slate.seenVersion', APP_VERSION);
+  } catch (e) { return; }
+  if (!seen || seen >= APP_VERSION) return;          // first time on this computer, or nothing new
+  const items = CHANGES.filter(([v]) => v > seen);
+  if (!items.length) return;
+  modal(`<h2>What's new in Slate</h2>
+    <p style="color:var(--muted);margin-top:-6px">Since you last opened it on this computer:</p>
+    <ul class="whatsnew">${items.map(([, t]) => `<li>${t}</li>`).join('')}</ul>`, [['Got it', true, true]]);
+}
 function modal(html, buttons) {
   return new Promise(res => {
     const back = document.createElement('div'); back.id = 'modalBack';
@@ -3882,6 +4003,11 @@ function selectDown(e) {
     const it = selItem();
     active.sub = 'resize'; active.item = it; active.before = strip(it); active.w0 = w;
     return;
+  }
+  if (cropState) {                                    // while cropping, the picture stays put (handles do the work)
+    const h = hitObject(w, false);
+    if (h && h.it.id === cropState.id) { active.sub = 'none'; return; }
+    endCrop(true);
   }
   if (sel && sel.kind === 'table' && !(hp && Math.hypot(e.clientX - hp.x, e.clientY - hp.y) < 16)) { const t = selItem(); if (t && tableDown(e, w, t)) return; }
   tablePlus = null;
@@ -5248,6 +5374,12 @@ function toggleSetting(k, label) {
 window.addEventListener('keydown', e => {
   if (e.target.closest && e.target.closest('input, select, textarea')) return;
   const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
+  if (cropState) {                                    // cropping: Enter keeps it, Escape cancels
+    if (k === 'enter') { e.preventDefault(); return endCrop(true); }
+    if (k === 'escape') { e.preventDefault(); return endCrop(false); }
+    if (!mod) return;
+    endCrop(true);
+  }
   if (mod) {
     if (k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
     else if (k === 'y') { e.preventDefault(); redo(); }
@@ -5711,6 +5843,7 @@ $('#btnInstall').onclick = async () => { if (!installPrompt) return; installProm
   started = true;
   if (launchFile) { const f = launchFile; launchFile = null; await handleLaunched(f); }
   updateStatus(); requestRender();
+  setTimeout(showWhatsNew, 600);
 })();
 </script>
 </body>
