@@ -2426,23 +2426,40 @@ function renderBookletPanel() {
       bpPointerDown(e, el, p);
     });
     // snipping: resting the mouse or pen on a page enlarges it, so it's easy to see what you're cutting out
-    el.addEventListener('pointerenter', e => { if (!bpSnip || e.pointerType === 'touch') return; clearTimeout(bpZoomTimer); bpZoomTimer = setTimeout(() => openBpZoom(el, p), 220); });
-    el.addEventListener('pointerleave', () => clearTimeout(bpZoomTimer));
+    // it waits until the pointer settles on a page, so running down the list doesn't set pages popping open
+    let rest = null;
+    const arm = e => { clearTimeout(bpZoomTimer); rest = { x: e.clientX, y: e.clientY }; bpZoomTimer = setTimeout(() => openBpZoom(el, p), bpZoom ? 150 : 400); };
+    el.addEventListener('pointerenter', e => { if (bpSnip && e.pointerType !== 'touch') arm(e); });
+    el.addEventListener('pointermove', e => { if (bpSnip && e.pointerType !== 'touch' && rest && Math.hypot(e.clientX - rest.x, e.clientY - rest.y) > 6) arm(e); });
+    el.addEventListener('pointerleave', () => { clearTimeout(bpZoomTimer); rest = null; });
   });
   panel.querySelector('.bp-list').scrollTop = keepScroll;            // stay where you were in the booklet
+  panel.querySelector('.bp-list').addEventListener('wheel', () => clearTimeout(bpZoomTimer), { passive: true });   // scrolling isn't resting
 }
 $('#getWordHelper').onclick = () => getWordHelper();
 $('#bookletTab').onclick = () => { app.bookletPanelOpen = true; saveApp(); renderBookletPanel(); };
 /* The enlarged page while snipping: grows smoothly from the thumbnail to about 80% of the screen. Snip on
    it as normal; move off it (or press Escape, or rest on another page) and it shrinks back. */
 let bpZoom = null, bpZoomTimer = 0;
-function openBpZoom(thumb, p) {
-  if (bpZoom && bpZoom.p === p) return;
-  closeBpZoom(true);
-  const from = thumb.getBoundingClientRect(), ar = p.w / p.h;
+function bpZoomRect(p) {
+  const ar = p.w / p.h;
   let h = innerHeight * 0.8, w = h * ar;
   if (w > innerWidth * 0.8) { w = innerWidth * 0.8; h = w / ar; }
-  const to = { left: (innerWidth - w) / 2, top: (innerHeight - h) / 2, width: w, height: h };
+  return { left: (innerWidth - w) / 2, top: (innerHeight - h) / 2, width: w, height: h };
+}
+function openBpZoom(thumb, p) {
+  if (bpZoom && bpZoom.p === p) return;
+  if (bpZoom && !bpZoom.dragging) {                     // already open: just show the other page, no shrinking and growing
+    const z = bpZoom, to = bpZoomRect(p);
+    z.p = p; z.thumb = thumb; z.entered = false;
+    z.el.querySelector('img').src = nb.assets[p.a] || '';
+    z.el.style.transition = 'none';
+    Object.assign(z.el.style, { left: to.left + 'px', top: to.top + 'px', width: to.width + 'px', height: to.height + 'px' });
+    void z.el.offsetWidth; z.el.style.transition = '';
+    return;
+  }
+  closeBpZoom(true);
+  const from = thumb.getBoundingClientRect(), to = bpZoomRect(p);
   const el = document.createElement('div'); el.className = 'bp-zoom';
   el.innerHTML = `<img alt="" src="${nb.assets[p.a] || ''}"><button class="bp-zclose" title="Close (Esc)" aria-label="Close">×</button>`;
   Object.assign(el.style, { left: from.left + 'px', top: from.top + 'px', width: from.width + 'px', height: from.height + 'px' });
@@ -2455,7 +2472,7 @@ function openBpZoom(thumb, p) {
   el.addEventListener('pointerdown', ev => {
     if (ev.target.closest('.bp-zclose')) return;
     z.dragging = true;
-    bpPointerDown(ev, el, p);
+    bpPointerDown(ev, el, z.p);
     const done = () => { z.dragging = false; el.removeEventListener('pointerup', done); el.removeEventListener('pointercancel', done); };
     el.addEventListener('pointerup', done); el.addEventListener('pointercancel', done);
   });
@@ -3377,12 +3394,15 @@ async function addVideoFolder(h) {
 /* ----- What's new -----
    Each release adds a line here (newest first). After an update, Slate lists everything added since this
    computer last opened it. Keep the wording plain: what it does and where to find it. */
-const APP_VERSION = 67;
+const APP_VERSION = 68;
+// [version, text] or [version, text, fixOf]: a fix to something added in version fixOf only shows to people
+// who had already seen that version (otherwise the fix is just part of the feature they're meeting for the first time)
 const CHANGES = [
+  [68, 'Enlarging booklet pages while snipping is smoother: a page only grows once the pointer rests on it, and moving to another page swaps it straight over.', 67],
   [67, 'Snipping from a booklet: rest the mouse or pen on a page in the panel and it grows to fill most of the screen, so you can see exactly what you\'re cutting out. Move off it or press Esc to shrink it back. On a touch screen, tap the page.'],
   [66, 'Crop pictures: select a picture, press <b>Crop</b>, then drag the handles. <b>Uncrop</b> brings the whole picture back.'],
   [66, 'This message: after an update, Slate tells you what has changed.'],
-  [65, 'Tables have a solid background, a soft shadow and neat corners.'],
+  [65, 'Tables have a solid background, a soft shadow and neat corners.', 64],
   [64, 'Tables: use the new table button, choose the size, and type. Tap a line for a <b>+</b> to add rows and columns, or drag a line to resize. Type a pattern such as 2, 4, 6 or Mon, Tue and press <b>Tab</b> to fill in the rest. You can also paste a table from Excel or Word.'],
   [63, 'Timestamps: tick <b>Timestamps</b> in Settings and each new line you type starts with the time, handy for lesson observations.'],
   [62, 'Box numbering can go 1.1, 2.1, 3.1 across instead of 1.1, 1.2, 1.3 (Page settings → Numbering).'],
@@ -3392,7 +3412,7 @@ const CHANGES = [
   [58, 'The pen\'s hover dot no longer gets left behind on the page.'],
   [57, 'Handwriting no longer looks bold when you zoom out.'],
   [56, 'Better palm rejection on touch screens: a resting hand no longer zooms the page.'],
-  [54, 'The eraser leaves shapes alone, like pictures. Updates are spotted sooner.'],
+  [54, 'The eraser leaves shapes alone, like pictures. Updates are spotted sooner.', 49],
   [52, 'Pictures no longer flicker when the page redraws.'],
   [50, 'Graphs: axes come with a proper grid. Use <b>Fine grid</b>, <b>Ticks</b> and the squares across and up to change it.'],
   [49, 'Shapes: rectangles, circles, triangles, lines, arrows and axes, plus <b>Ink to shape</b> to tidy hand-drawn shapes.'],
@@ -3406,7 +3426,7 @@ function showWhatsNew() {
     localStorage.setItem('slate.seenVersion', APP_VERSION);
   } catch (e) { return; }
   if (!seen || seen >= APP_VERSION) return;          // first time on this computer, or nothing new
-  const items = CHANGES.filter(([v]) => v > seen);
+  const items = CHANGES.filter(([v, , fixOf]) => v > seen && (!fixOf || seen >= fixOf));
   if (!items.length) return;
   modal(`<h2>What's new in Slate</h2>
     <p>Dear Slate user,</p>
