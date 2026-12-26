@@ -3409,7 +3409,8 @@ function showWhatsNew() {
   const items = CHANGES.filter(([v]) => v > seen);
   if (!items.length) return;
   modal(`<h2>What's new in Slate</h2>
-    <p style="color:var(--muted);margin-top:-6px">Since you last opened it on this computer:</p>
+    <p>Dear Slate user,</p>
+    <p>Thank you so much for continuing to use Slate. If you have any feedback or feature requests for Adam, please pass it to him. In the meantime, you are now using <b>Version ${APP_VERSION}</b>, and the updates since you last logged in are:</p>
     <ul class="whatsnew">${items.map(([, t]) => `<li>${t}</li>`).join('')}</ul>`, [['Got it', true, true]]);
 }
 function modal(html, buttons) {
