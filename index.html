@@ -88,6 +88,9 @@
   @media (prefers-reduced-motion: reduce) { #splash, #splash * { animation:none !important; } }
   .whatsnew { margin:8px 0 4px; padding-left:20px; max-height:55vh; overflow:auto; line-height:1.5; }
   .whatsnew li { margin:0 0 9px; }
+  .bar-handle { position:absolute; width:44px; height:14px; border-radius:7px; background:#fff; border:2px solid var(--accent); cursor:ns-resize; pointer-events:auto; touch-action:none; box-shadow:0 1px 4px rgba(0,0,0,.2); box-sizing:border-box; }
+  #actionBar .abcol { display:inline-flex; align-items:center; gap:5px; font-size:13px; color:var(--muted); padding:0 4px; }
+  #actionBar .abcol input[type=color] { width:30px; height:26px; padding:0; border:1px solid var(--border); border-radius:6px; background:none; cursor:pointer; }
   .crop-ghost { position:absolute; opacity:.35; pointer-events:none; }
   .crop-box { position:absolute; outline:2px solid var(--accent); box-shadow:0 0 0 9999px rgba(0,0,0,.12); pointer-events:none; }
   .crop-box .ch { position:absolute; width:16px; height:16px; background:#fff; border:2px solid var(--accent); border-radius:3px; pointer-events:auto; touch-action:none; box-sizing:border-box; }
@@ -1157,7 +1160,8 @@ function drawWatermarks(c, v) {
     const y0 = r * d.py; if (y0 > v.y1 || y0 + d.fh < v.y0) continue;
     for (let k = 0; k < s.cols; k++) {
       const x0 = k * d.px; if (x0 > v.x1 || x0 + d.fw < v.x0) continue;
-      c.drawImage(im, right ? x0 + d.fw - m - w : x0 + m, bottom ? y0 + d.fh - m - h : y0 + m, w, h);
+      const down = bottom || barH(r, k) > 0;           // a title bar takes the top, so the watermark goes to the bottom
+      c.drawImage(im, right ? x0 + d.fw - m - w : x0 + m, down ? y0 + d.fh - m - h : y0 + m, w, h);
     }
   }
   c.globalAlpha = 1;
@@ -1191,10 +1195,17 @@ function renderBg() {
     if (fade > 0) {
       const col = s.lineColor === 'auto' ? TH.line : s.lineColor;
       c.globalAlpha = fade;
-      if (s.framesOn && s.linesWhere === 'boxes') for (const b of boxes) drawPaper(c, b.x, b.y, d.fw, d.fh, sp, col, v, true);
+      if (s.framesOn && s.linesWhere === 'boxes') { for (const b of boxes) { const o = boxSt(b.r, b.k); if (!(o && (o.paper || o.lineColor))) drawPaper(c, b.x, b.y, d.fw, d.fh, sp, col, v, true); } }
       else drawPaper(c, Math.floor(v.x0 / sp) * sp - sp, Math.floor(v.y0 / sp) * sp - sp, v.x1 - v.x0 + 3 * sp, v.y1 - v.y0 + 3 * sp, sp, col, v, false);
       c.globalAlpha = 1;
     }
+  }
+  if (s.framesOn && hasBoxStyles()) {                // boxes with their own lines or a title bar
+    const fade = Math.min(1, Math.max(0, (s.lineSpacing * cam.z - 4) / 8));
+    for (const b of boxes) { c.globalAlpha = 1; const o = boxSt(b.r, b.k); if (!o) continue;
+      if (o.paper || o.lineColor) { c.globalAlpha = fade; drawBoxDecor(c, b, d, v); c.globalAlpha = 1; }
+      if (o.bar) drawBoxDecor(c, b, d, v, true); }
+    c.globalAlpha = 1;
   }
   if (false && s.marginOn) {          // the margin line option has been retired
     const mx = -Math.max(40, s.gap * 0.6);
@@ -1208,12 +1219,97 @@ function renderBg() {
     if (s.boxNumbers) drawBoxNumbers(c, boxes, d);
   }
 }
-function drawPaper(c, x, y, w, h, sp, col, v, inset) {
+
+/* ----- Box looks: a title bar and its own lines, for one box -----
+   Kept in the page settings as boxStyle["row,col"] = { paper, lineColor, bar:{ h, bg, textId } }, so copies of
+   Slate from before this feature still keep them when they save. Missing values follow the page. */
+const bsKey = (r, k) => r + ',' + k;
+const boxSt = (r, k, s = pg.settings) => (s.boxStyle && s.boxStyle[bsKey(r, k)]) || null;
+const hasBoxStyles = (s = pg.settings) => !!(s.boxStyle && Object.keys(s.boxStyle).length);
+function boxPaper(r, k, s = pg.settings) {          // the paper and line colour this box actually uses
+  const b = boxSt(r, k, s) || {};
+  const paper = b.paper || (s.linesOn ? s.paper : 'blank');
+  const lc = b.lineColor || s.lineColor;
+  return { paper, col: lc === 'auto' ? TH.line : lc, own: !!(b.paper || b.lineColor) };
+}
+function setBoxStyle(r, k, fn, label) {             // one undo step
+  const before = { ...pg.settings }, map = { ...(before.boxStyle || {}) }, key = bsKey(r, k);
+  const cur = map[key] ? JSON.parse(JSON.stringify(map[key])) : {};
+  fn(cur);
+  for (const x of Object.keys(cur)) if (cur[x] == null) delete cur[x];
+  if (Object.keys(cur).length) map[key] = cur; else delete map[key];
+  return { type:'settings', before, after: { ...before, boxStyle: map } };
+}
+// shift the looks along with the boxes when boxes, rows or columns are inserted or deleted
+function shiftBoxStyles(map, fn) {
+  if (!map) return map;
+  const out = {};
+  for (const [key, v] of Object.entries(map)) { const [r, k] = key.split(',').map(Number), n = fn(r, k); if (n) out[bsKey(n[0], n[1])] = v; }
+  return out;
+}
+function drawBoxDecor(c, b, d, v, barOnly) {        // a box's own paper and its title bar (b = { r, k, x, y })
+  const st = boxSt(b.r, b.k), s = pg.settings, rad = Math.min(28, d.fw * 0.012);
+  if (!st) return;
+  if ((st.paper || st.lineColor) && !barOnly) {
+    // when the page's lines run everywhere, clear the box first; then draw this box's own paper
+    if (!(s.framesOn && s.linesWhere === 'boxes') && s.linesOn && s.paper !== 'blank') { c.fillStyle = TH.card; c.beginPath(); c.roundRect(b.x, b.y, d.fw, d.fh, rad); c.fill(); }
+    const bp = boxPaper(b.r, b.k);
+    if (bp.paper !== 'blank' && s.lineSpacing > 0) drawPaper(c, b.x, b.y, d.fw, d.fh, s.lineSpacing, bp.col, v, true, bp.paper);
+  }
+  if (st.bar) {
+    const h = Math.min(d.fh * 0.6, Math.max(10, st.bar.h || s.lineSpacing * 3));
+    c.save(); c.beginPath(); c.roundRect(b.x, b.y, d.fw, d.fh, rad); c.clip();
+    c.fillStyle = st.bar.bg || TH.accent; c.fillRect(b.x, b.y, d.fw, h);
+    c.restore();
+  }
+}
+const barH = (r, k) => { const st = boxSt(r, k); return st && st.bar ? Math.min(frameDims().fh * 0.6, Math.max(10, st.bar.h || pg.settings.lineSpacing * 3)) : 0; };
+function addTitleBar(r, k) {
+  const d = frameDims(), sp = pg.settings.lineSpacing || 30, h = sp * 3, x0 = k * d.px, y0 = r * d.py;
+  const lh = sp * 2, t = { id: uid(), x: x0 + Math.round(d.fw * 0.03), y: y0 + Math.round((h - lh) / 2), w: Math.round(d.fw * 0.9), auto: false,
+    text: '', size: Math.round(lh * TEXT_SCALE), lh, color: '#ffffff', font: lastFont, bold: true, italic: false };
+  const bg = (app.lastBarBg) || TH.accent;
+  const sa = setBoxStyle(r, k, o => { o.bar = { h, bg, textId: t.id }; });
+  commit({ type:'batch', actions: [sa, { type:'objs', before:[{ kind:'text', id:t.id, data:null }], after:[{ kind:'text', id:t.id, data:t }] }] });
+  setSel({ kind:'text', id:t.id }); startEdit(findItem('text', t.id), false);
+}
+function removeTitleBar(r, k) {
+  const st = boxSt(r, k); if (!st || !st.bar) return;
+  const actions = [setBoxStyle(r, k, o => { o.bar = null; })];
+  const t = st.bar.textId && findItem('text', st.bar.textId);
+  if (t) actions.push({ type:'objs', before:[snap('text', t)], after:[{ kind:'text', id:t.id, data:null }] });
+  commit({ type:'batch', actions });
+}
+// the handle on the bottom edge of a selected box's title bar: drag to make the bar taller or shorter
+function drawBarHandle() {
+  if (!sel || sel.kind !== 'cell') return;
+  const h = barH(sel.row, sel.col); if (!h) return;
+  const d = frameDims(), a = toScreen(sel.col * d.px, sel.row * d.py + h), b = toScreen(sel.col * d.px + d.fw, 0);
+  const el = document.createElement('div'); el.className = 'bar-handle'; el.title = 'Drag to make the title bar taller or shorter';
+  el.style.left = (a.x + (b.x - a.x) / 2 - 22) + 'px'; el.style.top = (a.y - 7) + 'px';
+  uiLayer.appendChild(el);
+  el.addEventListener('pointerdown', e => {
+    e.preventDefault(); e.stopPropagation();
+    const r = sel.row, k = sel.col, before = { ...pg.settings }, y0 = e.clientY, h0 = h, st0 = JSON.parse(JSON.stringify(pg.settings.boxStyle));
+    const mv = ev => {
+      const nh = Math.max(pg.settings.lineSpacing * 0.8, Math.min(d.fh * 0.6, h0 + (ev.clientY - y0) / cam.z));
+      const map = { ...st0 }; map[bsKey(r, k)] = { ...map[bsKey(r, k)], bar: { ...map[bsKey(r, k)].bar, h: Math.round(nh) } };
+      pg.settings = { ...pg.settings, boxStyle: map }; requestRender(); updateSelUI();
+    };
+    const up = () => {
+      removeEventListener('pointermove', mv); removeEventListener('pointerup', up);
+      const after = { ...pg.settings }; pg.settings = before;
+      if (JSON.stringify(after.boxStyle) !== JSON.stringify(before.boxStyle)) commit({ type:'settings', before, after });
+    };
+    addEventListener('pointermove', mv); addEventListener('pointerup', up);
+  });
+}
+function drawPaper(c, x, y, w, h, sp, col, v, inset, paperOverride) {
   const xa = Math.max(x, v.x0), xb = Math.min(x + w, v.x1), ya = Math.max(y, v.y0), yb = Math.min(y + h, v.y1);
   if (xa >= xb || ya >= yb) return;
   const y1 = y + Math.max(1, Math.ceil((ya - y) / sp)) * sp, x1 = x + Math.max(1, Math.ceil((xa - x) / sp)) * sp;
   const yEnd = Math.min(yb, y + h - (inset ? 1 : 0)), xEnd = Math.min(xb, x + w - (inset ? 1 : 0));
-  const paper = pg.settings.paper;
+  const paper = paperOverride || pg.settings.paper;
   if (paper === 'dotted') {
     if (sp * cam.z < 7) return;
     const r = Math.max(1.1 / cam.z, sp * 0.045);
@@ -1232,11 +1328,12 @@ function drawPaper(c, x, y, w, h, sp, col, v, inset) {
 function boxLabel(row, col, s = pg.settings) { return s.numberOrder === 'cols' ? (col + 1) + '.' + (row + 1) : (row + 1) + '.' + (col + 1); }
 function drawBoxNumbers(c, boxes, d) {
   const fs = d.fh * 0.03; if (fs * cam.z < 6) return;
-  const corner = pg.settings.wmOn && pg.settings.wmCorner === 'bottom-left' ? 'right' : 'left';
+  const s = pg.settings, wmLeftBottom = r => s.wmOn && s.wmCorner.endsWith('left') && (s.wmCorner.startsWith('bottom') || r);
   c.font = `600 ${fs}px Poppins, "Segoe UI", sans-serif`; c.textBaseline = 'middle';
   const h = fs * 1.6, m = fs * 0.75;
   for (const b of boxes) {
     const t = boxLabel(b.r, b.k), tw = c.measureText(t).width, w = tw + fs * 1.2;
+    const corner = wmLeftBottom(barH(b.r, b.k) > 0) ? 'right' : 'left';
     const x = corner === 'left' ? b.x + m : b.x + d.fw - m - w, y = b.y + d.fh - m - h;
     c.fillStyle = TH.label; c.beginPath(); c.roundRect(x, y, w, h, h / 2); c.fill();
     c.fillStyle = TH.labelText; c.fillText(t, x + (w - tw) / 2, y + h / 2 + fs * 0.04);
@@ -1747,7 +1844,9 @@ function boxOp(op, col, row) {
     if (strokes.length) actions.push({ type:'erase', strokes });
     if (objs.length) actions.push({ type:'objs', before:objs, after:objs.map(o => ({ ...o, data:null })) });
     for (const g of items) if (g.col > col) moves.push({ kind:g.k, id:g.it.id, dx: -d.px, dy: 0 });
+    after.boxStyle = shiftBoxStyles(s.boxStyle, (r, k) => r !== row ? [r, k] : k === col ? null : [r, k > col ? k - 1 : k]);
   } else {
+    after.boxStyle = shiftBoxStyles(s.boxStyle, (r, k) => [r, r === row && k >= col ? k + 1 : k]);
     let lastUsed = -1;
     for (const g of items) if (g.col >= col) { moves.push({ kind:g.k, id:g.it.id, dx: d.px, dy: 0 }); lastUsed = Math.max(lastUsed, g.col); }
     if (lastUsed + 1 >= s.cols) after.cols = lastUsed + 2;
@@ -1774,7 +1873,9 @@ function gridOp(op, idx) {
     if (objs.length) actions.push({ type:'objs', before:objs, after:objs.map(o => ({ ...o, data:null })) });
     for (const g of items) if (pos(g) > idx) moves.push({ kind:g.k, id:g.it.id, dx: isCol ? -d.px : 0, dy: isCol ? 0 : -d.py });
     if (isCol) after.cols = Math.max(1, s.cols - 1); else after.minRows = Math.max(1, s.minRows - 1);
+    after.boxStyle = shiftBoxStyles(s.boxStyle, (r, k) => { const n = isCol ? k : r; if (n === idx) return null; return isCol ? [r, k > idx ? k - 1 : k] : [r > idx ? r - 1 : r, k]; });
   } else {
+    after.boxStyle = shiftBoxStyles(s.boxStyle, (r, k) => isCol ? [r, k >= idx ? k + 1 : k] : [r >= idx ? r + 1 : r, k]);
     for (const g of items) if (pos(g) >= idx) moves.push({ kind:g.k, id:g.it.id, dx: isCol ? d.px : 0, dy: isCol ? 0 : d.py });
     if (isCol) after.cols = s.cols + 1; else after.minRows = Math.max(s.minRows, rowCount() + 1);
   }
@@ -1947,6 +2048,7 @@ function updateSelUI() {
   }
   drawTablePlus();
   drawCropUI();
+  drawBarHandle();
   renderActionBar();
   // place the bar above the selection (or below if there's no room)
   const anchor = r || editRectScreen();
@@ -1986,6 +2088,20 @@ function textTools(t) {
     <button data-act="smaller" title="Smaller text">A−</button><button data-act="bigger" title="Bigger text">A+</button>
     ${colourButtons(t.color)}${editing && editing.t && editing.t.id === t.id ? `<button data-act="link" title="Link selected words to a video or web page (Ctrl+K)" style="display:inline-flex;align-items:center;gap:5px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>Link</button>` : ''}<div class="brk"></div>`;
 }
+function boxLookTools(r, k) {
+  const st = boxSt(r, k) || {}, bp = boxPaper(r, k), papers = [['lined', 'Lined'], ['squared', 'Squared'], ['dotted', 'Dotted'], ['blank', 'No lines']];
+  const hex = c => /^#[0-9a-f]{6}$/i.test(c || '') ? c : '#000000';
+  const tt = st.bar && st.bar.textId && findItem('text', st.bar.textId);
+  return `<span class="abl">Title bar</span>${st.bar
+      ? `<label class="abcol" title="Bar colour">Bar <input type="color" data-act="barBg" value="${hex(st.bar.bg || TH.accent)}"></label>
+         <label class="abcol" title="Title text colour">Text <input type="color" data-act="barFg" value="${hex(tt ? tt.color : '#ffffff')}"></label>
+         <button data-act="barOff" class="danger">Remove title bar</button>`
+      : `<button data-act="barOn" title="A coloured strip across the top of this box that you can type a title in">+ Add title bar</button>`}
+    <div class="brk"></div><span class="abl">This box's lines</span>
+    ${papers.map(([v, l]) => `<button data-act="bpaper" data-v="${v}" style="${st.paper === v ? 'background:var(--on);color:var(--accent)' : ''}">${l}</button>`).join('')}
+    <label class="abcol" title="Line colour for this box">Colour <input type="color" data-act="blineCol" value="${hex(st.lineColor || (pg.settings.lineColor === 'auto' ? TH.lineHex : pg.settings.lineColor))}"></label>
+    ${st.paper || st.lineColor ? '<button data-act="bmatch" title="Use the page\'s lines again">Match the page</button>' : ''}`;
+}
 function renderActionBar() {
   const bar = $('#actionBar');
   let h = '', key;
@@ -1998,11 +2114,12 @@ function renderActionBar() {
     key = 'edit' + textKey(t) + tools;
     h = `<button data-act="drag" title="Drag to move this text" style="cursor:move">✥ Move</button>${tools}<button data-act="done"><b>Done</b></button>`;
   } else if (sel && sel.kind === 'cell') {
-    key = 'cell' + sel.col + ',' + sel.row + !!titleOf();
+    key = 'cell' + sel.col + ',' + sel.row + !!titleOf() + JSON.stringify(boxSt(sel.row, sel.col));
     h = `${sel.col === 0 && sel.row === 0 ? `<button data-act="titleScreen"><b>${titleOf() ? 'Edit title screen' : 'Make title screen'}</b></button><div class="brk"></div>` : ''}<span class="abl">Box ${boxLabel(sel.row, sel.col)}</span>
          <button data-act="insColL" title="Add an empty box here; the rest of this row moves along one">⇤ Insert box before</button><button data-act="insColR" title="Add an empty box after this one; the rest of this row moves along one">Insert box after ⇥</button>
          <button data-act="delCol" class="danger" title="Remove this box; the rest of this row moves back one">Delete box</button>
          <button data-act="clearBoxInk" class="danger" title="Rub out all the handwriting in this box (text, pictures and shapes stay)">Clear ink</button><div class="brk"></div>
+         ${boxLookTools(sel.row, sel.col)}<div class="brk"></div>
 
          <span class="abl">Row ${sel.row + 1}</span>
          <button data-act="insRowA">⤒ Insert row above</button><button data-act="insRowB">Insert row below ⤓</button>
@@ -2082,6 +2199,30 @@ $('#actionBar').addEventListener('change', e => {
   const it = selItem(); if (!it || sel.kind !== 'text') return;
   commit({ type:'objs', before:[snap('text', it)], after:[{ kind:'text', id:it.id, data:{ ...strip(it), font:f } }] });
 });
+// colour pickers for a box's title bar and lines: preview while choosing, one undo step when chosen
+let boxColBefore = null;
+$('#actionBar').addEventListener('input', e => {
+  const el = e.target; if (!(sel && sel.kind === 'cell') || el.type !== 'color') return;
+  const { row, col } = sel, act = el.dataset.act, st = boxSt(row, col);
+  if (!boxColBefore) boxColBefore = { settings: { ...pg.settings }, text: st && st.bar && st.bar.textId && findItem('text', st.bar.textId) ? snap('text', findItem('text', st.bar.textId)) : null };
+  if (act === 'barBg' || act === 'blineCol') {
+    const a = setBoxStyle(row, col, o => { if (act === 'barBg') o.bar = { ...o.bar, bg: el.value }; else o.lineColor = el.value; });
+    pg.settings = a.after; requestRender();
+    if (act === 'barBg') app.lastBarBg = el.value;
+  } else if (act === 'barFg' && st && st.bar) {
+    const t = findItem('text', st.bar.textId); if (t) { t.color = el.value; if (t.rich) t.rich = t.rich.map(x => ({ ...x, c: undefined })); placeEl('text', t); }
+  }
+});
+$('#actionBar').addEventListener('change', e => {
+  const el = e.target; if (el.type !== 'color' || !boxColBefore) return;
+  const B = boxColBefore; boxColBefore = null;
+  const actions = [];
+  if (JSON.stringify(B.settings.boxStyle) !== JSON.stringify(pg.settings.boxStyle)) { actions.push({ type:'settings', before: B.settings, after: { ...pg.settings } }); }
+  if (B.text) { const t = findItem('text', B.text.id); if (t) { const after = { kind:'text', id:t.id, data: strip(t) }; Object.keys(t).forEach(x => delete t[x]); Object.assign(t, B.text.data); actions.push({ type:'objs', before:[B.text], after:[after] }); } }
+  if (actions.length) { pg.settings = B.settings; commit(actions.length === 1 ? actions[0] : { type:'batch', actions }); }
+  if (el.dataset.act === 'barBg') saveApp();
+  updateSelUI();
+});
 $('#actionBar').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   const act = b.dataset.act;
@@ -2096,6 +2237,10 @@ $('#actionBar').addEventListener('click', e => {
     if (act === 'insRowA') gridOp('insRow', row);
     if (act === 'insRowB') { gridOp('insRow', row + 1); setSel({ kind:'cell', col, row: row + 1 }); }
     if (act === 'delRow') gridOp('delRow', row);
+    if (act === 'barOn') return addTitleBar(row, col);
+    if (act === 'barOff') removeTitleBar(row, col);
+    if (act === 'bpaper') commit(setBoxStyle(row, col, o => { o.paper = b.dataset.v; }));
+    if (act === 'bmatch') commit(setBoxStyle(row, col, o => { o.paper = null; o.lineColor = null; }));
     updateSelUI();
     return;
   }
@@ -2409,13 +2554,14 @@ function insertBookletBoxes(pages, start) {
   let lastRow = 0;
   ps.forEach((p, i) => {
     const idx = start.col + i, row = start.row + Math.floor(idx / cols), col = idx % cols;
+    const top = barH(row, col), FH = d.fh - top;   // a title bar keeps the top of the box
     if (p.w > p.h * 1.2) {                        // a slide: fill the box edge to edge
-      const k = Math.min(d.fw / p.w, d.fh / p.h), w = p.w * k, h = p.h * k;
-      items.push({ id: uid(), asset: p.a, x: Math.round(col * d.px + (d.fw - w) / 2), y: Math.round(row * d.py + (d.fh - h) / 2), w: Math.round(w), h: Math.round(h), bg: true, shadow: false });
+      const k = Math.min(d.fw / p.w, FH / p.h), w = p.w * k, h = p.h * k;
+      items.push({ id: uid(), asset: p.a, x: Math.round(col * d.px + (d.fw - w) / 2), y: Math.round(row * d.py + top + (FH - h) / 2), w: Math.round(w), h: Math.round(h), bg: true, shadow: false });
     } else {
-      let h = d.fh - 2 * pad, w = h * p.w / p.h;
+      let h = FH - 2 * pad, w = h * p.w / p.h;
       if (w > d.fw * 0.6) { w = d.fw * 0.6; h = w * p.h / p.w; }
-      items.push({ id: uid(), asset: p.a, x: col * d.px + pad, y: row * d.py + (d.fh - h) / 2, w: Math.round(w), h: Math.round(h), bg: true, shadow: true });
+      items.push({ id: uid(), asset: p.a, x: col * d.px + pad, y: row * d.py + top + (FH - h) / 2, w: Math.round(w), h: Math.round(h), bg: true, shadow: true });
     }
     lastRow = row;
   });
@@ -2666,10 +2812,12 @@ async function renderBoxImage(rect, opts, W) {
     ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H);
     ctx.setTransform(scale, 0, 0, scale, -rect.x0 * scale, -rect.y0 * scale);
     const v = { x0: rect.x0, y0: rect.y0, x1: rect.x1, y1: rect.y1 };
-    if (opts.lines && rect.box && s.linesOn && s.paper !== 'blank' && s.lineSpacing > 0) {
-      const col = s.lineColor === 'auto' ? TH.line : s.lineColor;
-      drawPaper(ctx, rect.x0, rect.y0, rect.x1 - rect.x0, rect.y1 - rect.y0, s.lineSpacing, col, v, true);
+    const d0 = frameDims(), br = rect.box ? { r: Math.round(rect.y0 / d0.py), k: Math.round(rect.x0 / d0.px), x: rect.x0, y: rect.y0 } : null;
+    if (opts.lines && br && s.lineSpacing > 0) {
+      const bp = boxPaper(br.r, br.k);
+      if (bp.paper !== 'blank') drawPaper(ctx, rect.x0, rect.y0, rect.x1 - rect.x0, rect.y1 - rect.y0, s.lineSpacing, bp.col, v, true, bp.paper);
     }
+    if (br) { const o = boxSt(br.r, br.k); if (o && o.bar) drawBoxDecor(ctx, { ...br }, d0, v, true); }
     if (rect.box) drawWatermarks(ctx, v);
     // pictures, text, cards, title screen: captured from the page itself
     const hits = [...objLayer.children].filter(el => {
@@ -3435,10 +3583,11 @@ async function addVideoFolder(h) {
 /* ----- What's new -----
    Each release adds a line here (newest first). After an update, Slate lists everything added since this
    computer last opened it. Keep the wording plain: what it does and where to find it. */
-const APP_VERSION = 69;
+const APP_VERSION = 70;
 // [version, text] or [version, text, fixOf]: a fix to something added in version fixOf only shows to people
 // who had already seen that version (otherwise the fix is just part of the feature they're meeting for the first time)
 const CHANGES = [
+  [70, 'Make a box look like a slide: click the outside of a box and choose <b>+ Add title bar</b> for a coloured strip you can type a title in (drag its handle to make it taller). Under <b>This box\'s lines</b> you can give one box different lines, or none, without changing the others.'],
   [68, 'Enlarging booklet pages while snipping is smoother: a page only grows once the pointer rests on it, and moving to another page swaps it straight over.', 67],
   [67, 'Snipping from a booklet: rest the mouse or pen on a page in the panel and it grows to fill most of the screen, so you can see exactly what you\'re cutting out. Move off it or press Esc to shrink it back. On a touch screen, tap the page.'],
   [66, 'Crop pictures: select a picture, press <b>Crop</b>, then drag the handles. <b>Uncrop</b> brings the whole picture back.'],
@@ -5442,12 +5591,29 @@ $('#settings').addEventListener('input', e => {
   else v = el.value;
   if (GEOM_KEYS.includes(k) && !gridEdit) gridEditBegin();
   pg.settings[k] = v;
+  if (['paper', 'linesOn', 'lineColor'].includes(k)) pendingLineChange = true;
   if (k === 'frameW') $('#frameWVal').textContent = v;
   if (k.startsWith('wm')) updateWmUI();
   if (gridEdit) gridEditApply(); else requestRender();
   markDirty();
 });
-$('#settings').addEventListener('change', () => { if (gridEdit) gridEditCommit(); });
+let pendingLineChange = false;
+$('#settings').addEventListener('change', async () => {
+  if (gridEdit) gridEditCommit();
+  if (!pendingLineChange) return;
+  pendingLineChange = false;
+  // some boxes have their own lines: keep them, or let the page's change reach them too?
+  const own = Object.entries(pg.settings.boxStyle || {}).filter(([, v]) => v.paper || v.lineColor);
+  if (!own.length) return;
+  const keep = await modal(`<h2>Keep the boxes you've changed?</h2>
+    <p>${own.length === 1 ? '1 box on this page has' : own.length + ' boxes on this page have'} their own lines. Keep ${own.length === 1 ? 'it' : 'them'} as ${own.length === 1 ? 'it is' : 'they are'}, or change ${own.length === 1 ? 'it' : 'them'} to match the page too?</p>`,
+    [['Change them too', false], ['Keep them as they are', true, true]]);
+  if (keep !== false) return;
+  const map = {};
+  for (const [key, v] of Object.entries(pg.settings.boxStyle)) { const o = { ...v }; delete o.paper; delete o.lineColor; if (Object.keys(o).length) map[key] = o; }
+  pg.settings = { ...pg.settings, boxStyle: map }; requestRender(); markDirty();
+  toast('All boxes now follow the page');
+});
 $('#matchScreen').onclick = () => {
   const W = Math.max(screen.width, screen.height), H = Math.min(screen.width, screen.height);
   const ratio = Math.round(H / W * 1000) / 1000;
