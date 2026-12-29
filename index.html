@@ -197,6 +197,20 @@
   #actionBar .bx-row > .bx-lbl:first-child:not(.bx-k) { margin-right:6px; }
   #actionBar .bx-div { display:flex; align-items:center; gap:10px; margin:8px 0 2px; font-size:13px; font-weight:700; color:var(--text, #1f2328); }
   #actionBar .bx-div::before, #actionBar .bx-div::after { content:""; flex:1; border-top:1px solid var(--border); }
+  #actionBar .bx-row input[type=color] { width:34px; height:26px; padding:0; border:1px solid var(--border); border-radius:6px; background:none; cursor:pointer; }
+  #actionBar .bx-reset { margin-left:auto; padding:5px 7px !important; display:inline-flex; }
+  /* box options in the opposite shade to the page, so they stand out */
+  #actionBar.inv { background:#1f2430; border-color:#1f2430; color:#eef1f6; --muted:#a8b0bf; --hover:rgba(255,255,255,.1); --border:rgba(255,255,255,.18); --text:#ffffff; }
+  #actionBar.inv button { color:#eef1f6; }
+  #actionBar.inv button.danger { color:#ff9a8f !important; }
+  #actionBar.inv .bx-grid button { background:rgba(255,255,255,.1); }
+  #actionBar.inv .bx-grid button:hover, #actionBar.inv button:hover { background:rgba(255,255,255,.18); }
+  #actionBar.inv button[style*="--on"] { background:rgba(255,255,255,.2) !important; color:#fff !important; }
+  body[data-ui="dark"] #actionBar.inv { background:#f7f8fa; border-color:#f7f8fa; color:#1f2328; --muted:#5f6672; --hover:rgba(0,0,0,.06); --border:rgba(0,0,0,.14); --text:#1f2328; }
+  body[data-ui="dark"] #actionBar.inv button { color:#1f2328; }
+  body[data-ui="dark"] #actionBar.inv button.danger { color:#c62828 !important; }
+  body[data-ui="dark"] #actionBar.inv .bx-grid button { background:rgba(0,0,0,.06); }
+  body[data-ui="dark"] #actionBar.inv button[style*="--on"] { background:rgba(0,0,0,.1) !important; color:#1f2328 !important; }
 
   .popover { position:fixed; z-index:30; width:260px; padding:12px; display:flex; flex-direction:column; gap:10px; }
   .lnk { text-decoration:underline; text-decoration-thickness:.07em; text-underline-offset:.15em; }
@@ -2109,9 +2123,9 @@ function boxLookTools(r, k) {
       : `<button data-act="barOn" title="A coloured strip across the top of this box that you can type a title in">+ Add title bar</button>`}</div>
     <div class="bx-row"><span class="bx-lbl bx-k">Lines</span>
     ${papers.map(([v, l]) => `<button data-act="bpaper" data-v="${v}" title="${v === 'blank' ? 'No lines in this box' : l + ' paper in this box'}" style="${st.paper === v ? 'background:var(--on);color:var(--accent)' : ''}">${l}</button>`).join('')}</div>
-    <div class="bx-row"><span class="bx-lbl bx-k"></span>
-    <label class="abcol" title="Line colour for this box">Colour <input type="color" data-act="blineCol" value="${hex(st.lineColor || (pg.settings.lineColor === 'auto' ? TH.lineHex : pg.settings.lineColor))}"></label>
-    ${st.paper || st.lineColor ? '<button data-act="bmatch" title="Use the page\'s lines again">Match the page</button>' : ''}</div>`;
+    <div class="bx-row"><span class="bx-lbl bx-k">Colour</span>
+    <input type="color" data-act="blineCol" title="Line colour for this box" value="${hex(st.lineColor || (pg.settings.lineColor === 'auto' ? TH.lineHex : pg.settings.lineColor))}">
+    ${st.paper || st.lineColor ? '<button data-act="bmatch" class="bx-reset" title="Put this box\'s lines back to match the page" aria-label="Put this box\'s lines back to match the page"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg></button>' : ''}</div>`;
 }
 function renderActionBar() {
   const bar = $('#actionBar');
@@ -2199,6 +2213,7 @@ function renderActionBar() {
          <button data-act="front">Bring to front</button><button data-act="delete" class="danger">Delete</button>`;
   }
   if (key !== barKey) { bar.innerHTML = h; barKey = key; }
+  bar.classList.toggle('inv', !!(sel && sel.kind === 'cell'));   // box options stand out: the opposite shade to the page
 }
 $('#actionBar').addEventListener('pointerdown', e => {
   if (e.target.closest('select')) return;                                   // let the font list open
