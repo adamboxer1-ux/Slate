@@ -361,6 +361,14 @@
     <div class="sp-tags"><span class="sp-t1">Better <b>teaching.</b></span><span class="sp-t2">Better <b>learning.</b></span><span class="sp-t3">Better <b>leading.</b></span></div>
   </div>
 </div>
+<script>
+  // the opening screen shows once a day on each computer (removed before it's drawn if it's already been seen today)
+  try {
+    const today = new Date().toDateString();
+    if (localStorage.getItem('slate.splashDay') === today) document.getElementById('splash').remove();
+    else localStorage.setItem('slate.splashDay', today);
+  } catch (e) {}
+</script>
 
 <div id="stage">
   <canvas id="bg"></canvas>
@@ -3426,7 +3434,6 @@ const APP_VERSION = 69;
 // [version, text] or [version, text, fixOf]: a fix to something added in version fixOf only shows to people
 // who had already seen that version (otherwise the fix is just part of the feature they're meeting for the first time)
 const CHANGES = [
-  [69, 'A new opening screen: Slate, powered by Carousel. It plays for a few seconds as Slate opens; click anywhere to skip it.'],
   [68, 'Enlarging booklet pages while snipping is smoother: a page only grows once the pointer rests on it, and moving to another page swaps it straight over.', 67],
   [67, 'Snipping from a booklet: rest the mouse or pen on a page in the panel and it grows to fill most of the screen, so you can see exactly what you\'re cutting out. Move off it or press Esc to shrink it back. On a touch screen, tap the page.'],
   [66, 'Crop pictures: select a picture, press <b>Crop</b>, then drag the handles. <b>Uncrop</b> brings the whole picture back.'],
