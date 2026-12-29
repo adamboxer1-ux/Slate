@@ -2118,7 +2118,7 @@ function boxLookTools(r, k) {
     ${papers.map(([v, l]) => `<button data-act="bpaper" data-v="${v}" title="${v === 'blank' ? 'No lines in this box' : l + ' paper in this box'}" style="${st.paper === v ? 'background:var(--on);color:var(--accent)' : ''}">${l}</button>`).join('')}</div>
     <div class="bx-row"><span class="bx-lbl bx-k">Colour</span>
     <input type="color" data-act="blineCol" title="Line colour for this box" value="${hex(st.lineColor || (pg.settings.lineColor === 'auto' ? TH.lineHex : pg.settings.lineColor))}">
-    ${st.paper || st.lineColor ? '<button data-act="bmatch" class="bx-reset" title="Put this box\'s lines back to match the page" aria-label="Put this box\'s lines back to match the page"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg></button>' : ''}</div>`;
+    ${st.paper || st.lineColor || st.bar ? '<button data-act="bmatch" class="bx-reset" title="Clear this box\'s formatting: no title bar, and lines like the rest of the page" aria-label="Clear this box\'s formatting"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg></button>' : ''}</div>`;
 }
 function renderActionBar() {
   const bar = $('#actionBar');
@@ -2267,7 +2267,13 @@ $('#actionBar').addEventListener('click', e => {
     if (act === 'barOn') return addTitleBar(row, col);
     if (act === 'barOff') removeTitleBar(row, col);
     if (act === 'bpaper') commit(setBoxStyle(row, col, o => { o.paper = b.dataset.v; }));
-    if (act === 'bmatch') commit(setBoxStyle(row, col, o => { o.paper = null; o.lineColor = null; }));
+    if (act === 'bmatch') {                           // clear everything: title bar (and its title) and the box's own lines
+      const st = boxSt(row, col) || {}, actions = [setBoxStyle(row, col, o => { o.paper = null; o.lineColor = null; o.bar = null; })];
+      const t = st.bar && st.bar.textId && findItem('text', st.bar.textId);
+      if (t) actions.push({ type:'objs', before:[snap('text', t)], after:[{ kind:'text', id:t.id, data:null }] });
+      commit(actions.length > 1 ? { type:'batch', actions } : actions[0]);
+      toast('Box formatting cleared · Ctrl+Z to undo');
+    }
     updateSelUI();
     return;
   }
