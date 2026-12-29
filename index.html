@@ -187,6 +187,16 @@
   #actionBar [data-act="drag"], #actionBar [data-act="cdrag"] { touch-action:none; }   /* so a finger drag moves the box instead of scrolling */
   #actionBar .abl { color:var(--muted); padding:0 4px 0 6px; font-size:12.5px; }
   #actionBar .brk { flex-basis:100%; height:0; }
+  #actionBar .bx { display:flex; flex-direction:column; gap:4px; padding:4px 6px 6px; min-width:330px; }
+  #actionBar .bx-head { display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:14px; padding:2px 2px 4px; }
+  #actionBar .bx-lbl { font-size:12.5px; color:var(--muted); }
+  #actionBar .bx-k { width:74px; flex:none; }
+  #actionBar .bx-grid { display:grid; grid-template-columns:1fr 1fr; gap:5px; }
+  #actionBar .bx-grid button { background:var(--hover); text-align:left; }
+  #actionBar .bx-row { display:flex; align-items:center; gap:4px; flex-wrap:wrap; min-height:34px; }
+  #actionBar .bx-row > .bx-lbl:first-child:not(.bx-k) { margin-right:6px; }
+  #actionBar .bx-div { display:flex; align-items:center; gap:10px; margin:8px 0 2px; font-size:13px; font-weight:700; color:var(--text, #1f2328); }
+  #actionBar .bx-div::before, #actionBar .bx-div::after { content:""; flex:1; border-top:1px solid var(--border); }
 
   .popover { position:fixed; z-index:30; width:260px; padding:12px; display:flex; flex-direction:column; gap:10px; }
   .lnk { text-decoration:underline; text-decoration-thickness:.07em; text-underline-offset:.15em; }
@@ -2089,18 +2099,19 @@ function textTools(t) {
     ${colourButtons(t.color)}${editing && editing.t && editing.t.id === t.id ? `<button data-act="link" title="Link selected words to a video or web page (Ctrl+K)" style="display:inline-flex;align-items:center;gap:5px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>Link</button>` : ''}<div class="brk"></div>`;
 }
 function boxLookTools(r, k) {
-  const st = boxSt(r, k) || {}, bp = boxPaper(r, k), papers = [['lined', 'Lined'], ['squared', 'Squared'], ['dotted', 'Dotted'], ['blank', 'No lines']];
+  const st = boxSt(r, k) || {}, papers = [['lined', 'Lined'], ['squared', 'Squared'], ['dotted', 'Dotted'], ['blank', 'None']];
   const hex = c => /^#[0-9a-f]{6}$/i.test(c || '') ? c : '#000000';
   const tt = st.bar && st.bar.textId && findItem('text', st.bar.textId);
-  return `<span class="abl">Title bar</span>${st.bar
+  return `<div class="bx-row"><span class="bx-lbl bx-k">Title bar</span>${st.bar
       ? `<label class="abcol" title="Bar colour">Bar <input type="color" data-act="barBg" value="${hex(st.bar.bg || TH.accent)}"></label>
          <label class="abcol" title="Title text colour">Text <input type="color" data-act="barFg" value="${hex(tt ? tt.color : '#ffffff')}"></label>
-         <button data-act="barOff" class="danger">Remove title bar</button>`
-      : `<button data-act="barOn" title="A coloured strip across the top of this box that you can type a title in">+ Add title bar</button>`}
-    <div class="brk"></div><span class="abl">This box's lines</span>
-    ${papers.map(([v, l]) => `<button data-act="bpaper" data-v="${v}" style="${st.paper === v ? 'background:var(--on);color:var(--accent)' : ''}">${l}</button>`).join('')}
+         <button data-act="barOff" class="danger">Remove</button>`
+      : `<button data-act="barOn" title="A coloured strip across the top of this box that you can type a title in">+ Add title bar</button>`}</div>
+    <div class="bx-row"><span class="bx-lbl bx-k">Lines</span>
+    ${papers.map(([v, l]) => `<button data-act="bpaper" data-v="${v}" title="${v === 'blank' ? 'No lines in this box' : l + ' paper in this box'}" style="${st.paper === v ? 'background:var(--on);color:var(--accent)' : ''}">${l}</button>`).join('')}</div>
+    <div class="bx-row"><span class="bx-lbl bx-k"></span>
     <label class="abcol" title="Line colour for this box">Colour <input type="color" data-act="blineCol" value="${hex(st.lineColor || (pg.settings.lineColor === 'auto' ? TH.lineHex : pg.settings.lineColor))}"></label>
-    ${st.paper || st.lineColor ? '<button data-act="bmatch" title="Use the page\'s lines again">Match the page</button>' : ''}`;
+    ${st.paper || st.lineColor ? '<button data-act="bmatch" title="Use the page\'s lines again">Match the page</button>' : ''}</div>`;
 }
 function renderActionBar() {
   const bar = $('#actionBar');
@@ -2115,15 +2126,23 @@ function renderActionBar() {
     h = `<button data-act="drag" title="Drag to move this text" style="cursor:move">✥ Move</button>${tools}<button data-act="done"><b>Done</b></button>`;
   } else if (sel && sel.kind === 'cell') {
     key = 'cell' + sel.col + ',' + sel.row + !!titleOf() + JSON.stringify(boxSt(sel.row, sel.col));
-    h = `${sel.col === 0 && sel.row === 0 ? `<button data-act="titleScreen"><b>${titleOf() ? 'Edit title screen' : 'Make title screen'}</b></button><div class="brk"></div>` : ''}<span class="abl">Box ${boxLabel(sel.row, sel.col)}</span>
-         <button data-act="insColL" title="Add an empty box here; the rest of this row moves along one">⇤ Insert box before</button><button data-act="insColR" title="Add an empty box after this one; the rest of this row moves along one">Insert box after ⇥</button>
-         <button data-act="delCol" class="danger" title="Remove this box; the rest of this row moves back one">Delete box</button>
-         <button data-act="clearBoxInk" class="danger" title="Rub out all the handwriting in this box (text, pictures and shapes stay)">Clear ink</button><div class="brk"></div>
-         ${boxLookTools(sel.row, sel.col)}<div class="brk"></div>
-
-         <span class="abl">Row ${sel.row + 1}</span>
-         <button data-act="insRowA">⤒ Insert row above</button><button data-act="insRowB">Insert row below ⤓</button>
-         <button data-act="delRow" class="danger">Delete row</button>`;
+    // laid out in groups: insert (a 2 × 2 grid), delete, then the box's formatting under a divider
+    h = `<div class="bx">
+         <div class="bx-head"><b>Box ${boxLabel(sel.row, sel.col)}</b>${sel.col === 0 && sel.row === 0 ? `<button data-act="titleScreen"><b>${titleOf() ? 'Edit title screen' : 'Make title screen'}</b></button>` : ''}</div>
+         <div class="bx-lbl">Insert</div>
+         <div class="bx-grid">
+           <button data-act="insColL" title="Add an empty box here; the rest of this row moves along one">⇤ Box before</button>
+           <button data-act="insColR" title="Add an empty box after this one; the rest of this row moves along one">Box after ⇥</button>
+           <button data-act="insRowA" title="Add an empty row above this one">⤒ Row above</button>
+           <button data-act="insRowB" title="Add an empty row below this one">⤓ Row below</button>
+         </div>
+         <div class="bx-row"><span class="bx-lbl">Delete</span>
+           <button data-act="delCol" class="danger" title="Remove this box; the rest of this row moves back one">Box</button>
+           <button data-act="delRow" class="danger" title="Remove this whole row">Row</button>
+           <button data-act="clearBoxInk" class="danger" title="Rub out all the handwriting in this box (text, pictures and shapes stay)">Clear ink</button></div>
+         <div class="bx-div"><span>Box formatting</span></div>
+         ${boxLookTools(sel.row, sel.col)}
+       </div>`;
   } else if (sel && sel.kind === 'multi') {
     const n = sel.items.length, ink = sel.items.filter(r => r.kind === 'stroke').length;
     key = 'multi' + n;
@@ -3583,10 +3602,11 @@ async function addVideoFolder(h) {
 /* ----- What's new -----
    Each release adds a line here (newest first). After an update, Slate lists everything added since this
    computer last opened it. Keep the wording plain: what it does and where to find it. */
-const APP_VERSION = 70;
+const APP_VERSION = 71;
 // [version, text] or [version, text, fixOf]: a fix to something added in version fixOf only shows to people
 // who had already seen that version (otherwise the fix is just part of the feature they're meeting for the first time)
 const CHANGES = [
+  [71, 'The box options (click the outside of a box) are tidier: insert and delete at the top, and <b>Box formatting</b> underneath.'],
   [70, 'Make a box look like a slide: click the outside of a box and choose <b>+ Add title bar</b> for a coloured strip you can type a title in (drag its handle to make it taller). Under <b>This box\'s lines</b> you can give one box different lines, or none, without changing the others.'],
   [68, 'Enlarging booklet pages while snipping is smoother: a page only grows once the pointer rests on it, and moving to another page swaps it straight over.', 67],
   [67, 'Snipping from a booklet: rest the mouse or pen on a page in the panel and it grows to fill most of the screen, so you can see exactly what you\'re cutting out. Move off it or press Esc to shrink it back. On a touch screen, tap the page.'],
