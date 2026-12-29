@@ -199,9 +199,9 @@
   #actionBar .bx-div::before, #actionBar .bx-div::after { content:""; flex:1; border-top:1px solid var(--border); }
   #actionBar .bx-row input[type=color] { width:34px; height:26px; padding:0; border:1px solid var(--border); border-radius:6px; background:none; cursor:pointer; }
   #actionBar .bx-reset { margin-left:auto; padding:5px 7px !important; display:inline-flex; }
-  /* box options in the desk colour, a few shades darker, so they stand out from the page */
-  #actionBar.inv { background:var(--box-panel); border-color:var(--box-panel-edge); --hover:var(--box-panel-btn); }
-  #actionBar.inv .bx-grid button { background:var(--box-panel-btn); }
+  /* box options: a solid panel with a thick warm border (from the margin colour) so they stand out from the page */
+  #actionBar.inv { background:var(--box-panel); border:3px solid var(--box-panel-edge); -webkit-backdrop-filter:none; backdrop-filter:none; --hover:var(--box-panel-btn); }
+  #actionBar.inv .bx-grid button { background:var(--box-panel-btn); border:1px solid var(--box-panel-btn-edge); }
   #actionBar.inv .bx-grid button:hover, #actionBar.inv button:hover { background:var(--box-panel-hover); }
   #actionBar.inv button[style*="--on"] { background:var(--box-panel-hover) !important; }
 
@@ -5656,12 +5656,10 @@ function applyTheme() {
   TH = theme(); inkCache.clear();
   document.body.dataset.ui = TH.name === 'dark' ? 'dark' : 'light';
   document.body.style.setProperty('--accent', TH.accent);
-  {                                                         // box options panel: the desk colour, a few shades darker (lighter in the dark theme)
-    const dk = TH.name === 'dark', base = /^#/.test(TH.desk) ? TH.desk : '#ebe8e2', to = dk ? '#ffffff' : '#000000';
-    document.body.style.setProperty('--box-panel', mix(base, to, dk ? .10 : .10));
-    document.body.style.setProperty('--box-panel-edge', mix(base, to, dk ? .16 : .17));
-    document.body.style.setProperty('--box-panel-btn', mix(base, to, dk ? .17 : .17));
-    document.body.style.setProperty('--box-panel-hover', mix(base, to, dk ? .24 : .24));
+  {                                                         // box options panel: white with a warm border and pale buttons, all from the margin colour
+    const dk = TH.name === 'dark', base = /^#/.test(TH.desk) ? TH.desk : '#ebe8e2', B = document.body.style;
+    if (dk) { B.setProperty('--box-panel', '#1b2226'); B.setProperty('--box-panel-edge', mix(base, '#ffffff', .28)); B.setProperty('--box-panel-btn', mix(base, '#ffffff', .1)); B.setProperty('--box-panel-btn-edge', mix(base, '#ffffff', .18)); B.setProperty('--box-panel-hover', mix(base, '#ffffff', .2)); }
+    else { B.setProperty('--box-panel', '#ffffff'); B.setProperty('--box-panel-edge', mix(base, '#000000', .12)); B.setProperty('--box-panel-btn', mix(base, '#ffffff', .6)); B.setProperty('--box-panel-btn-edge', mix(base, '#000000', .025)); B.setProperty('--box-panel-hover', mix(base, '#ffffff', .2)); }
   }
   document.body.style.setProperty('--on', rgba(TH.accent, TH.name === 'dark' ? .18 : .11));
   document.body.classList.toggle('noglass', !app.glass);
